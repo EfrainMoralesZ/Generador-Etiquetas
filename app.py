@@ -1,16 +1,11 @@
 # -- SISTEMA V&C - GENERADOR DE ETIQUETAS -- #
 import os
-import json
-import re
-import shutil
 import threading
 from datetime import datetime
 
 import customtkinter as ctk
 import tkinter as tk
 from tkinter import filedialog, messagebox
-from PIL import Image
-import fitz  # PyMuPDF
 
 try:
     from tkinterdnd2 import DND_FILES, TkinterDnD
@@ -24,9 +19,7 @@ import configuracion
 import reglas_normas
 from nom004 import normalizar
 
-APP_VERSION = "1.0.0"
-ESTADO_PATH = os.path.join("data", "estado_app.json")
-LOTES_DIR = os.path.join("data", "lotes")
+APP_VERSION = "4.0.0"
 
 # ---------- ESTILO VISUAL V&C ---------- #
 STYLE = {
@@ -55,8 +48,6 @@ FONT_SMALL = ("Segoe UI", 11)
 FONT_TINY = ("Segoe UI", 10)
 FONT_EMOJI = ("Segoe UI Emoji", 16)
 
-COLUMNAS_ETIQUETAS = [("EAN", 2), ("Marca", 2), ("Norma", 3), ("Estado", 2), ("", 1), ("", 2), ("", 2), ("", 1)]
-ETIQUETAS_POR_PAGINA = 50
 
 ctk.set_appearance_mode("light")
 
@@ -70,93 +61,6 @@ def _formato_tamano(num_bytes):
     return f"{tamano:.1f} GB"
 
 
-_CARACTERES_NO_SEGUROS = re.compile(r"[^A-Za-z0-9]+")
-
-
-def _slug(texto):
-    texto = _CARACTERES_NO_SEGUROS.sub("_", str(texto)).strip("_")
-    return texto or "lote"
-
-
-def _ruta_lote_unica(lote_id):
-    ruta = os.path.join(LOTES_DIR, f"{lote_id}.jsonl")
-    base, contador = lote_id, 1
-    while os.path.exists(ruta):
-        lote_id = f"{base}_{contador}"
-        ruta = os.path.join(LOTES_DIR, f"{lote_id}.jsonl")
-        contador += 1
-    return lote_id, ruta
-
-
-def _guardar_detalle_lote(detalle, lote_id):
-    """Guarda el detalle de un lote en su propio archivo .jsonl (una etiqueta
-    por línea) para no tener que cargar TODO el historial en memoria."""
-    os.makedirs(LOTES_DIR, exist_ok=True)
-    lote_id, ruta = _ruta_lote_unica(lote_id)
-    with open(ruta, "w", encoding="utf-8") as f:
-        for item in detalle:
-            f.write(json.dumps(item, ensure_ascii=False))
-            f.write("\n")
-    return lote_id, ruta
-
-
-def _migrar_lote_a_jsonl(lote):
-    """Convierte un lote del formato antiguo (detalle embebido) al nuevo
-    formato modular, escribiendo su detalle a un .jsonl aparte."""
-    detalle = lote.pop("detalle", [])
-    lote_id_base = f"{_slug(lote.get('nombre_excel', 'lote'))}_{_slug(lote.get('fecha', ''))}"
-    lote_id, ruta = _guardar_detalle_lote(detalle, lote_id_base)
-    lote["id"] = lote_id
-    lote["detalle_path"] = ruta
-    lote["total_detalle"] = len(detalle)
-    lote.setdefault("total_filas", len(detalle))
-    lote.setdefault("generadas", sum(1 for d in detalle if not d.get("error")))
-    return lote
-
-
-def _cargar_manifiesto_lotes():
-    """Carga solo los metadatos de cada lote (ligero); el detalle de cada uno
-    vive en su propio .jsonl y se lee bajo demanda, no aquí.
-
-    Formatos soportados: el nuevo ({"lotes": [...]} con detalle_path) y el
-    antiguo (detalle embebido, de versiones previas), migrando este último
-    automáticamente para no perder el historial ni seguir arrastrando el
-    archivo de estado pesado."""
-    if not os.path.exists(ESTADO_PATH):
-        return []
-    try:
-        with open(ESTADO_PATH, "r", encoding="utf-8") as f:
-            data = json.load(f)
-    except Exception:
-        return []
-
-    if isinstance(data, dict) and "lotes" in data:
-        lotes = data.get("lotes") or []
-    elif isinstance(data, dict) and "detalle" in data:
-        lotes = [data]
-    else:
-        lotes = []
-
-    migrado = False
-    lotes_normalizados = []
-    for lote in lotes:
-        if "detalle" in lote:
-            lote = _migrar_lote_a_jsonl(lote)
-            migrado = True
-        lotes_normalizados.append(lote)
-
-    if migrado:
-        _guardar_manifiesto_lotes(lotes_normalizados)
-
-    return lotes_normalizados
-
-
-def _guardar_manifiesto_lotes(lotes):
-    os.makedirs(os.path.dirname(ESTADO_PATH), exist_ok=True)
-    with open(ESTADO_PATH, "w", encoding="utf-8") as f:
-        json.dump({"lotes": lotes}, f, ensure_ascii=False, indent=2)
-
-
 class GenerdorEtiquetas:
 
     PASOS = ["Archivo cargado", "Analizando datos", "Generando PDF y Word", "Finalizado"]
@@ -166,17 +70,8 @@ class GenerdorEtiquetas:
         self.resultado_analisis = None
         self._json_path_actual = None
         self._archivo_generado = False
-        self.lotes = _cargar_manifiesto_lotes()
-        self.estado_lote = self.lotes[-1] if self.lotes else None
         self.estado_pasos = ["pendiente"] * 4
         self.dnd_activo = False
-        self.etiquetas_filtradas = []
-        self.pagina_etiquetas_actual = 0
-        self.modo_busqueda_etiquetas = False
-        self._busqueda_after_id = None
-        self._peticion_pagina_id = 0
-        self._indices_lote = {}
-        self._ventana_preview = None
         self._ventana_analisis = None
         # Filas NOM-189 que el ejecutivo técnico marcó "Libre de leyendas precautorias".
         self._filas_sin_leyendas = set()
@@ -219,7 +114,6 @@ class GenerdorEtiquetas:
         self.contenedor_paginas.pack(side="right", fill="both", expand=True)
 
         self.pagina_generador = self._crear_pagina_generador(self.contenedor_paginas)
-        self.pagina_etiquetas = self._crear_pagina_etiquetas(self.contenedor_paginas)
         self.pagina_configuracion = self._crear_pagina_configuracion(self.contenedor_paginas)
 
         self._mostrar_pagina("generador")
@@ -245,7 +139,6 @@ class GenerdorEtiquetas:
         self.btn_nav = {}
         nav_items = [
             ("generador", "🏠", "Generador"),
-            ("etiquetas", "🔎", "Etiquetas generadas"),
             ("config", "⚙️", "Configuración"),
         ]
         for clave, icono, texto in nav_items:
@@ -260,76 +153,14 @@ class GenerdorEtiquetas:
 
         ctk.CTkFrame(sidebar, fg_color="transparent").pack(fill="both", expand=True)
 
-        self.card_ultimo = ctk.CTkFrame(
-            sidebar, fg_color=STYLE["fondo"], corner_radius=10,
-            border_width=1, border_color=STYLE["borde"]
-        )
-        self.card_ultimo.pack(fill="x", padx=14, pady=(0, 10))
-        self._refrescar_card_ultimo()
-
         ctk.CTkLabel(
             sidebar, text=f"Versión {APP_VERSION}", font=FONT_TINY,
             text_color=STYLE["texto_secundario"]
         ).pack(pady=(0, 16))
 
-    def _refrescar_card_ultimo(self):
-        for w in self.card_ultimo.winfo_children():
-            w.destroy()
-
-        ctk.CTkLabel(
-            self.card_ultimo, text="📄  Último archivo generado", font=FONT_TINY,
-            text_color=STYLE["texto_secundario"], anchor="w"
-        ).pack(fill="x", padx=12, pady=(12, 4))
-
-        if not self.estado_lote:
-            ctk.CTkLabel(
-                self.card_ultimo, text="Aún no has generado etiquetas.", font=FONT_SMALL,
-                text_color=STYLE["texto_secundario"], anchor="w", justify="left", wraplength=170
-            ).pack(fill="x", padx=12, pady=(0, 12))
-            return
-
-        nombre = self.estado_lote.get("nombre_excel", "—")
-        fecha = self.estado_lote.get("fecha", "")
-        ctk.CTkLabel(
-            self.card_ultimo, text=nombre, font=("Segoe UI", 12, "bold"),
-            text_color=STYLE["texto_oscuro"], anchor="w", justify="left", wraplength=180
-        ).pack(fill="x", padx=12)
-        ctk.CTkLabel(
-            self.card_ultimo, text=fecha, font=FONT_TINY,
-            text_color=STYLE["texto_secundario"], anchor="w"
-        ).pack(fill="x", padx=12, pady=(0, 8))
-
-        contenedor_btns = ctk.CTkFrame(self.card_ultimo, fg_color="transparent")
-        contenedor_btns.pack(fill="x", padx=12, pady=(0, 12))
-        ctk.CTkButton(
-            contenedor_btns, text="Abrir carpeta", font=FONT_TINY, height=28,
-            fg_color=STYLE["surface"], hover_color=STYLE["surface_alt"],
-            text_color=STYLE["texto_oscuro"], border_width=1, border_color=STYLE["borde"],
-            corner_radius=6, command=self._abrir_carpeta_ultimo
-        ).pack(fill="x", pady=(0, 6))
-        ctk.CTkButton(
-            contenedor_btns, text="Ver etiquetas", font=FONT_TINY, height=28,
-            fg_color=STYLE["secundario"], hover_color=STYLE["secundario_hover"],
-            text_color=STYLE["texto_claro"], corner_radius=6,
-            command=lambda: self._mostrar_pagina("etiquetas")
-        ).pack(fill="x")
-
-    def _abrir_carpeta_ultimo(self):
-        if not self.estado_lote:
-            return
-        carpeta = self.estado_lote.get("output_dir")
-        if carpeta and os.path.isdir(carpeta):
-            os.startfile(carpeta)
-        else:
-            messagebox.showwarning(
-                "Carpeta no encontrada",
-                "La carpeta de este lote ya no existe o fue movida."
-            )
-
     def _mostrar_pagina(self, clave):
         paginas = {
             "generador": self.pagina_generador,
-            "etiquetas": self.pagina_etiquetas,
             "config": self.pagina_configuracion,
         }
         for pagina in paginas.values():
@@ -339,9 +170,7 @@ class GenerdorEtiquetas:
         for c, btn in self.btn_nav.items():
             btn.configure(fg_color=STYLE["surface_alt"] if c == clave else "transparent")
 
-        if clave == "etiquetas":
-            self._refrescar_pagina_etiquetas()
-        elif clave == "config":
+        if clave == "config":
             self._refrescar_pagina_configuracion()
 
     @staticmethod
@@ -1074,24 +903,6 @@ class GenerdorEtiquetas:
                 "; ".join(resultado["errores"][:3]) + extra
             )
 
-        nombre_excel = os.path.basename(self.excel_path)
-        lote_id_base = f"{_slug(nombre_excel)}_{datetime.now().strftime('%Y%m%d%H%M%S')}"
-        lote_id, detalle_path = _guardar_detalle_lote(resultado["detalle"], lote_id_base)
-
-        self.estado_lote = {
-            "id": lote_id,
-            "nombre_excel": nombre_excel,
-            "fecha": datetime.now().strftime("%d/%m/%Y · %H:%M"),
-            "output_dir": resultado["output_dir"],
-            "json_path": resultado["json_path"],
-            "detalle_path": detalle_path,
-            "total_filas": resultado["total_filas"],
-            "generadas": resultado["generadas"],
-            "total_detalle": len(resultado["detalle"]),
-        }
-        self.lotes.append(self.estado_lote)
-        _guardar_manifiesto_lotes(self.lotes)
-        self._refrescar_card_ultimo()
         self._mostrar_banner_resultado(True, resultado)
 
         try:
@@ -1127,589 +938,6 @@ class GenerdorEtiquetas:
             card, text=subtitulo, font=FONT_TINY, text_color=color_texto, anchor="w",
             justify="left", wraplength=230
         ).pack(fill="x", padx=12, pady=(2, 10))
-
-    # ---------------------------------------------------------------- #
-    # Página: Etiquetas generadas
-    # ---------------------------------------------------------------- #
-    def _crear_pagina_etiquetas(self, master):
-        pagina = ctk.CTkFrame(master, fg_color=STYLE["fondo"], corner_radius=0)
-
-        header = ctk.CTkFrame(pagina, fg_color="transparent")
-        header.pack(fill="x", padx=30, pady=(26, 10))
-        ctk.CTkLabel(
-            header, text="🔎  Etiquetas generadas", font=FONT_TITLE, text_color=STYLE["texto_oscuro"]
-        ).pack(anchor="w")
-        self.lbl_subtitulo_etiquetas = ctk.CTkLabel(
-            header, text="Busca por EAN o por norma y descarga el PDF o Word de cada etiqueta.",
-            font=FONT_LABEL, text_color=STYLE["texto_secundario"]
-        )
-        self.lbl_subtitulo_etiquetas.pack(anchor="w", pady=(4, 0))
-
-        barra = ctk.CTkFrame(pagina, fg_color="transparent")
-        barra.pack(fill="x", padx=30, pady=(0, 12))
-        self.entrada_busqueda = ctk.CTkEntry(
-            barra, placeholder_text="🔍  Buscar por EAN o norma...", font=FONT_LABEL, height=38
-        )
-        self.entrada_busqueda.pack(fill="x")
-        self.entrada_busqueda.bind("<KeyRelease>", lambda e: self._filtrar_etiquetas())
-
-        encabezados = ctk.CTkFrame(pagina, fg_color="transparent")
-        encabezados.pack(fill="x", padx=34)
-        self._configurar_columnas(encabezados)
-        for i, (texto, _) in enumerate(COLUMNAS_ETIQUETAS):
-            ctk.CTkLabel(
-                encabezados, text=texto, font=("Segoe UI", 11, "bold"),
-                text_color=STYLE["texto_secundario"], anchor="w"
-            ).grid(row=0, column=i, sticky="ew", padx=6, pady=(0, 6))
-
-        self.lista_etiquetas_frame = ctk.CTkScrollableFrame(pagina, fg_color="transparent")
-        self.lista_etiquetas_frame.pack(fill="both", expand=True, padx=24, pady=(0, 6))
-
-        self.lbl_mensaje_etiquetas = ctk.CTkLabel(
-            self.lista_etiquetas_frame, text="", font=FONT_LABEL, text_color=STYLE["texto_secundario"]
-        )
-        self._filas_pool_etiquetas = []
-
-        paginacion = ctk.CTkFrame(pagina, fg_color="transparent")
-        paginacion.pack(fill="x", padx=24, pady=(0, 20))
-        self.btn_pagina_anterior = ctk.CTkButton(
-            paginacion, text="◀  Anterior", font=FONT_SMALL, height=32, width=110,
-            fg_color=STYLE["surface"], hover_color=STYLE["surface_alt"],
-            text_color=STYLE["texto_oscuro"], border_width=1, border_color=STYLE["borde"],
-            corner_radius=6, command=lambda: self._cambiar_pagina_etiquetas(-1)
-        )
-        self.btn_pagina_anterior.pack(side="left")
-        self.lbl_pagina_etiquetas = ctk.CTkLabel(
-            paginacion, text="", font=FONT_SMALL, text_color=STYLE["texto_secundario"]
-        )
-        self.lbl_pagina_etiquetas.pack(side="left", expand=True)
-        self.btn_pagina_siguiente = ctk.CTkButton(
-            paginacion, text="Siguiente  ▶", font=FONT_SMALL, height=32, width=110,
-            fg_color=STYLE["surface"], hover_color=STYLE["surface_alt"],
-            text_color=STYLE["texto_oscuro"], border_width=1, border_color=STYLE["borde"],
-            corner_radius=6, command=lambda: self._cambiar_pagina_etiquetas(1)
-        )
-        self.btn_pagina_siguiente.pack(side="right")
-
-        return pagina
-
-    @staticmethod
-    def _configurar_columnas(frame):
-        for i, (_, peso) in enumerate(COLUMNAS_ETIQUETAS):
-            frame.grid_columnconfigure(i, weight=peso)
-
-    def _lotes_orden_visual(self):
-        """Lotes del más reciente al más antiguo (el más nuevo se ve primero)."""
-        return list(reversed(self.lotes))
-
-    def _total_etiquetas(self):
-        """Total de etiquetas en todo el historial, sin abrir ningún .jsonl
-        (usa el conteo que ya viene en el manifiesto liviano)."""
-        return sum(lote.get("total_detalle", 0) for lote in self.lotes)
-
-    def _indice_lote(self, ruta):
-        """Índice de offsets (byte de inicio de cada línea) de un .jsonl,
-        construido una sola vez por archivo y reutilizado durante la sesión."""
-        if ruta in self._indices_lote:
-            return self._indices_lote[ruta]
-        offsets = []
-        try:
-            with open(ruta, "rb") as f:
-                offset = f.tell()
-                for linea in f:
-                    if linea.strip():
-                        offsets.append(offset)
-                    offset = f.tell()
-        except FileNotFoundError:
-            offsets = []
-        self._indices_lote[ruta] = offsets
-        return offsets
-
-    @staticmethod
-    def _leer_lineas_lote(ruta, offsets, indices):
-        resultado = []
-        if not indices:
-            return resultado
-        try:
-            with open(ruta, "rb") as f:
-                for idx in indices:
-                    if 0 <= idx < len(offsets):
-                        f.seek(offsets[idx])
-                        linea = f.readline()
-                        if linea:
-                            resultado.append(json.loads(linea.decode("utf-8")))
-        except FileNotFoundError:
-            pass
-        return resultado
-
-    def _leer_pagina_historial(self, inicio, fin):
-        """Lee solo el rango [inicio, fin) del historial completo, tocando
-        únicamente los .jsonl de los lotes que caen dentro de ese rango."""
-        resultado = []
-        acumulado = 0
-        for lote in self._lotes_orden_visual():
-            total_lote = lote.get("total_detalle", 0)
-            lote_inicio, lote_fin = acumulado, acumulado + total_lote
-            acumulado = lote_fin
-
-            if lote_fin <= inicio or lote_inicio >= fin or not total_lote:
-                continue
-
-            ruta = lote.get("detalle_path")
-            if not ruta:
-                continue
-
-            local_inicio = max(0, inicio - lote_inicio)
-            local_fin = min(total_lote, fin - lote_inicio)
-
-            offsets = self._indice_lote(ruta)
-            items = self._leer_lineas_lote(ruta, offsets, range(local_inicio, local_fin))
-            for item in items:
-                item = dict(item)
-                item["_excel_origen"] = lote.get("nombre_excel")
-                item["_fecha_lote"] = lote.get("fecha")
-                item["_detalle_path"] = ruta
-                resultado.append(item)
-        return resultado
-
-    def _mostrar_mensaje_etiquetas(self, texto):
-        """Muestra un mensaje de estado (vacío / buscando / cargando) sin
-        tocar las filas ya construidas — solo las oculta."""
-        for widgets in self._filas_pool_etiquetas:
-            widgets["frame"].pack_forget()
-        self.lbl_mensaje_etiquetas.configure(text=texto)
-        self.lbl_mensaje_etiquetas.pack(pady=30)
-
-    def _mostrar_filas_etiquetas(self, items):
-        """Pinta la página actual reutilizando los widgets de fila ya creados
-        (en vez de destruir y recrear todo) para evitar el parpadeo/pixelado
-        al construir muchos botones de golpe."""
-        self.lbl_mensaje_etiquetas.pack_forget()
-        for i, item in enumerate(items):
-            if i < len(self._filas_pool_etiquetas):
-                widgets = self._filas_pool_etiquetas[i]
-            else:
-                widgets = self._crear_fila_etiqueta_widgets(self.lista_etiquetas_frame)
-                self._filas_pool_etiquetas.append(widgets)
-            self._actualizar_fila_etiqueta(widgets, item)
-            widgets["frame"].pack(fill="x", pady=4)
-
-        for widgets in self._filas_pool_etiquetas[len(items):]:
-            widgets["frame"].pack_forget()
-
-    def _refrescar_pagina_etiquetas(self):
-        if hasattr(self, "entrada_busqueda"):
-            self.entrada_busqueda.delete(0, "end")
-        if self._busqueda_after_id:
-            self.root.after_cancel(self._busqueda_after_id)
-            self._busqueda_after_id = None
-
-        self.modo_busqueda_etiquetas = False
-        self.etiquetas_filtradas = []
-        self.pagina_etiquetas_actual = 0
-
-        if not self.lotes:
-            self._mostrar_mensaje_etiquetas("Aún no has generado ninguna etiqueta.")
-            self.lbl_subtitulo_etiquetas.configure(
-                text="Genera un lote de etiquetas para poder buscarlas aquí."
-            )
-            self.lbl_pagina_etiquetas.configure(text="")
-            self.btn_pagina_anterior.configure(state="disabled")
-            self.btn_pagina_siguiente.configure(state="disabled")
-            return
-
-        self.lbl_subtitulo_etiquetas.configure(
-            text="Busca por EAN o por norma y descarga el PDF o Word de cada etiqueta."
-        )
-        self._renderizar_pagina_etiquetas()
-
-    def _renderizar_pagina_etiquetas(self):
-        if self.modo_busqueda_etiquetas:
-            total = len(self.etiquetas_filtradas)
-            mensaje_vacio = "No se encontraron etiquetas para tu búsqueda."
-        else:
-            total = self._total_etiquetas()
-            mensaje_vacio = "Aún no has generado ninguna etiqueta."
-
-        total_paginas = max(1, (total + ETIQUETAS_POR_PAGINA - 1) // ETIQUETAS_POR_PAGINA)
-        self.pagina_etiquetas_actual = max(0, min(self.pagina_etiquetas_actual, total_paginas - 1))
-
-        if total == 0:
-            self._mostrar_mensaje_etiquetas(mensaje_vacio)
-            self.lbl_pagina_etiquetas.configure(text="")
-            self.btn_pagina_anterior.configure(state="disabled")
-            self.btn_pagina_siguiente.configure(state="disabled")
-            return
-
-        inicio = self.pagina_etiquetas_actual * ETIQUETAS_POR_PAGINA
-        fin = min(inicio + ETIQUETAS_POR_PAGINA, total)
-
-        self.lbl_pagina_etiquetas.configure(
-            text=f"Mostrando {inicio + 1}-{fin} de {total}  ·  Página {self.pagina_etiquetas_actual + 1} de {total_paginas}"
-        )
-        self.btn_pagina_anterior.configure(state="normal" if self.pagina_etiquetas_actual > 0 else "disabled")
-        self.btn_pagina_siguiente.configure(
-            state="normal" if self.pagina_etiquetas_actual < total_paginas - 1 else "disabled"
-        )
-
-        if self.modo_busqueda_etiquetas:
-            self._mostrar_filas_etiquetas(self.etiquetas_filtradas[inicio:fin])
-            return
-
-        # Modo historial: la lectura del .jsonl (y la primera indexación del
-        # archivo) puede tardar, así que se hace en un hilo aparte para que
-        # el cambio de página/pestaña no trabe la interfaz.
-        self._peticion_pagina_id += 1
-        peticion_id = self._peticion_pagina_id
-        self._mostrar_mensaje_etiquetas("Cargando…")
-        hilo = threading.Thread(
-            target=self._cargar_pagina_historial_en_hilo, args=(inicio, fin, peticion_id), daemon=True
-        )
-        hilo.start()
-
-    def _cargar_pagina_historial_en_hilo(self, inicio, fin, peticion_id):
-        items = self._leer_pagina_historial(inicio, fin)
-        self.root.after(0, self._pagina_historial_cargada, items, peticion_id)
-
-    def _pagina_historial_cargada(self, items, peticion_id):
-        if peticion_id != self._peticion_pagina_id:
-            return  # el usuario ya cambió de página mientras tanto; resultado obsoleto
-        self._mostrar_filas_etiquetas(items)
-
-    def _cambiar_pagina_etiquetas(self, delta):
-        self.pagina_etiquetas_actual += delta
-        self._renderizar_pagina_etiquetas()
-
-    def _crear_fila_etiqueta_widgets(self, master):
-        """Crea el esqueleto (vacío) de una fila una sola vez; el contenido
-        se rellena después con _actualizar_fila_etiqueta. Reutilizar estos
-        widgets entre páginas evita recrear ~7 widgets por fila cada vez
-        (que es lo que causaba el parpadeo/pixelado al cambiar de página)."""
-        fila = ctk.CTkFrame(
-            master, fg_color=STYLE["surface"], corner_radius=8,
-            border_width=1, border_color=STYLE["borde"]
-        )
-        self._configurar_columnas(fila)
-
-        lbl_ean = ctk.CTkLabel(
-            fila, text="", font=("Segoe UI", 12, "bold"), text_color=STYLE["texto_oscuro"], anchor="w"
-        )
-        lbl_ean.grid(row=0, column=0, sticky="ew", padx=10, pady=10)
-        lbl_marca = ctk.CTkLabel(fila, text="", font=FONT_SMALL, text_color=STYLE["texto_oscuro"], anchor="w")
-        lbl_marca.grid(row=0, column=1, sticky="ew", padx=6)
-        lbl_norma = ctk.CTkLabel(fila, text="", font=FONT_SMALL, text_color=STYLE["texto_oscuro"], anchor="w")
-        lbl_norma.grid(row=0, column=2, sticky="ew", padx=6)
-        lbl_estado = ctk.CTkLabel(fila, text="", font=("Segoe UI", 11, "bold"), anchor="w")
-        lbl_estado.grid(row=0, column=3, sticky="ew", padx=6)
-
-        btn_preview = ctk.CTkButton(
-            fila, text="👁", width=34, height=30, font=FONT_LABEL,
-            border_width=1, border_color=STYLE["borde"], corner_radius=6
-        )
-        btn_preview.grid(row=0, column=4, sticky="e", padx=(6, 0), pady=10)
-
-        btn_descargar = ctk.CTkButton(fila, text="", font=FONT_TINY, height=30, corner_radius=6)
-        btn_descargar.grid(row=0, column=5, sticky="e", padx=(10, 0), pady=10)
-
-        btn_descargar_word = ctk.CTkButton(fila, text="", font=FONT_TINY, height=30, corner_radius=6)
-        btn_descargar_word.grid(row=0, column=6, sticky="e", padx=10, pady=10)
-
-        btn_eliminar = ctk.CTkButton(
-            fila, text="🗑", width=34, height=30, font=FONT_LABEL,
-            fg_color=STYLE["surface"], hover_color=STYLE["advertencia_suave"],
-            text_color=STYLE["advertencia"], border_width=1, border_color=STYLE["borde"],
-            corner_radius=6
-        )
-        btn_eliminar.grid(row=0, column=7, sticky="e", padx=(0, 10), pady=10)
-
-        return {
-            "frame": fila, "ean": lbl_ean, "marca": lbl_marca, "norma": lbl_norma,
-            "estado": lbl_estado, "preview": btn_preview, "descargar": btn_descargar,
-            "descargar_word": btn_descargar_word, "eliminar": btn_eliminar,
-        }
-
-    def _actualizar_fila_etiqueta(self, widgets, item):
-        widgets["ean"].configure(text=item.get("ean") or "—")
-        widgets["marca"].configure(text=item.get("marca") or "—")
-        widgets["norma"].configure(text=item.get("norma") or "—")
-
-        hay_error = bool(item.get("error"))
-        ruta_pdf = item.get("pdf_path")
-        tiene_pdf = bool(ruta_pdf) and os.path.exists(ruta_pdf)
-        ruta_docx = item.get("docx_path")
-        tiene_docx = bool(ruta_docx) and os.path.exists(ruta_docx)
-
-        widgets["estado"].configure(
-            text="OK" if not hay_error else "Con errores",
-            text_color=STYLE["exito"] if not hay_error else STYLE["advertencia"]
-        )
-
-        widgets["preview"].configure(
-            fg_color=STYLE["surface"] if tiene_pdf else STYLE["borde"],
-            hover_color=STYLE["surface_alt"] if tiene_pdf else STYLE["borde"],
-            text_color=STYLE["texto_oscuro"] if tiene_pdf else STYLE["texto_secundario"],
-            state="normal" if tiene_pdf else "disabled",
-            command=(lambda ruta=ruta_pdf, docx=ruta_docx: self._previsualizar_pdf(ruta, docx)) if tiene_pdf else None
-        )
-        widgets["descargar"].configure(
-            text="⬇ Descargar PDF" if tiene_pdf else "No disponible",
-            fg_color=STYLE["secundario"] if tiene_pdf else STYLE["borde"],
-            hover_color=STYLE["secundario_hover"] if tiene_pdf else STYLE["borde"],
-            text_color=STYLE["texto_claro"] if tiene_pdf else STYLE["texto_secundario"],
-            state="normal" if tiene_pdf else "disabled",
-            command=(lambda ruta=ruta_pdf: self._descargar_pdf(ruta)) if tiene_pdf else None
-        )
-        widgets["descargar_word"].configure(
-            text="⬇ Descargar Word" if tiene_docx else "Sin Word",
-            fg_color=STYLE["secundario"] if tiene_docx else STYLE["borde"],
-            hover_color=STYLE["secundario_hover"] if tiene_docx else STYLE["borde"],
-            text_color=STYLE["texto_claro"] if tiene_docx else STYLE["texto_secundario"],
-            state="normal" if tiene_docx else "disabled",
-            command=(lambda ruta=ruta_docx: self._descargar_word(ruta)) if tiene_docx else None
-        )
-        widgets["eliminar"].configure(command=lambda it=item: self._confirmar_eliminar_etiqueta(it))
-
-    def _confirmar_eliminar_etiqueta(self, item):
-        descripcion = item.get("ean") or f"fila {item.get('fila')}"
-        norma = item.get("norma") or "—"
-        if not messagebox.askyesno(
-            "Eliminar etiqueta",
-            f"¿Eliminar la etiqueta {descripcion} ({norma})?\n\n"
-            "Esto también borrará su PDF y su Word si existen. Esta acción no se puede deshacer."
-        ):
-            return
-
-        if self._eliminar_etiqueta(item):
-            self._renderizar_pagina_etiquetas()
-        else:
-            messagebox.showerror(
-                "No se pudo eliminar",
-                "La etiqueta ya no se encontró en el historial (puede que haya cambiado mientras tanto)."
-            )
-
-    def _eliminar_etiqueta(self, item):
-        """Borra una etiqueta puntual: la quita de su .jsonl de lote y
-        elimina su PDF y su Word si existen. Si el lote se queda sin etiquetas, también
-        se elimina del historial."""
-        ruta = item.get("_detalle_path")
-        fila_numero = item.get("fila")
-        if not ruta:
-            return False
-
-        lote = next((l for l in self.lotes if l.get("detalle_path") == ruta), None)
-        if lote is None:
-            return False
-
-        lineas_restantes = []
-        eliminado = None
-        try:
-            with open(ruta, "r", encoding="utf-8") as f:
-                for linea in f:
-                    linea_limpia = linea.strip()
-                    if not linea_limpia:
-                        continue
-                    data = json.loads(linea_limpia)
-                    if eliminado is None and data.get("fila") == fila_numero:
-                        eliminado = data
-                        continue
-                    lineas_restantes.append(linea_limpia)
-        except FileNotFoundError:
-            return False
-
-        if eliminado is None:
-            return False
-
-        if lineas_restantes:
-            with open(ruta, "w", encoding="utf-8") as f:
-                for linea in lineas_restantes:
-                    f.write(linea)
-                    f.write("\n")
-            lote["total_detalle"] = len(lineas_restantes)
-            if not eliminado.get("error"):
-                lote["generadas"] = max(0, lote.get("generadas", 0) - 1)
-        else:
-            try:
-                os.remove(ruta)
-            except OSError:
-                pass
-            self.lotes.remove(lote)
-            if self.estado_lote is lote:
-                self.estado_lote = self.lotes[-1] if self.lotes else None
-
-        self._indices_lote.pop(ruta, None)
-        _guardar_manifiesto_lotes(self.lotes)
-        self._refrescar_card_ultimo()
-
-        for clave in ("pdf_path", "docx_path"):
-            ruta_archivo = eliminado.get(clave)
-            if ruta_archivo and os.path.exists(ruta_archivo):
-                try:
-                    os.remove(ruta_archivo)
-                except OSError:
-                    pass
-
-        if self.modo_busqueda_etiquetas:
-            self.etiquetas_filtradas = [
-                f for f in self.etiquetas_filtradas
-                if not (f.get("_detalle_path") == ruta and f.get("fila") == fila_numero)
-            ]
-
-        return True
-
-    def _previsualizar_pdf(self, ruta_pdf, ruta_docx=None):
-        if not ruta_pdf or not os.path.exists(ruta_pdf):
-            messagebox.showwarning(
-                "PDF no encontrado",
-                "El archivo PDF de esta etiqueta ya no existe en la carpeta original."
-            )
-            return
-
-        try:
-            doc = fitz.open(ruta_pdf)
-            pagina = doc.load_page(0)
-            pix = pagina.get_pixmap(dpi=200)
-            modo = "RGB" if pix.n < 4 else "RGBA"
-            imagen = Image.frombytes(modo, (pix.width, pix.height), pix.samples)
-            doc.close()
-        except Exception as e:
-            messagebox.showerror("Error", f"No se pudo abrir la vista previa:\n{e}")
-            return
-
-        max_w, max_h = 520, 640
-        escala = min(max_w / imagen.width, max_h / imagen.height, 1.0)
-        if escala < 1.0:
-            imagen = imagen.resize(
-                (max(1, int(imagen.width * escala)), max(1, int(imagen.height * escala))), Image.LANCZOS
-            )
-
-        if self._ventana_preview is not None and self._ventana_preview.winfo_exists():
-            self._ventana_preview.destroy()
-
-        ventana = ctk.CTkToplevel(self.root)
-        self._ventana_preview = ventana
-        ventana.title(f"Vista previa · {os.path.basename(ruta_pdf)}")
-        ventana.configure(fg_color=STYLE["fondo"])
-        ventana.resizable(False, False)
-        ventana.transient(self.root)
-
-        ctk_img = ctk.CTkImage(light_image=imagen, size=(imagen.width, imagen.height))
-        etiqueta_img = ctk.CTkLabel(ventana, image=ctk_img, text="")
-        etiqueta_img.image = ctk_img
-        etiqueta_img.pack(padx=20, pady=(20, 10))
-
-        botones = ctk.CTkFrame(ventana, fg_color="transparent")
-        botones.pack(fill="x", padx=20, pady=(0, 20))
-        ctk.CTkButton(
-            botones, text="⬇ Descargar PDF", font=FONT_SMALL, height=34,
-            fg_color=STYLE["secundario"], hover_color=STYLE["secundario_hover"],
-            text_color=STYLE["texto_claro"], corner_radius=6,
-            command=lambda: self._descargar_pdf(ruta_pdf)
-        ).pack(side="left")
-        if ruta_docx and os.path.exists(ruta_docx):
-            ctk.CTkButton(
-                botones, text="⬇ Descargar Word", font=FONT_SMALL, height=34,
-                fg_color=STYLE["secundario"], hover_color=STYLE["secundario_hover"],
-                text_color=STYLE["texto_claro"], corner_radius=6,
-                command=lambda: self._descargar_word(ruta_docx)
-            ).pack(side="left", padx=(8, 0))
-        ctk.CTkButton(
-            botones, text="Cerrar", font=FONT_SMALL, height=34,
-            fg_color=STYLE["surface"], hover_color=STYLE["surface_alt"],
-            text_color=STYLE["texto_oscuro"], border_width=1, border_color=STYLE["borde"],
-            corner_radius=6, command=ventana.destroy
-        ).pack(side="right")
-
-        ventana.update_idletasks()
-        ventana.grab_set()
-
-    def _descargar_pdf(self, ruta_origen):
-        self._descargar_archivo(ruta_origen, "PDF", ".pdf", ("Archivo PDF", "*.pdf"))
-
-    def _descargar_word(self, ruta_origen):
-        self._descargar_archivo(ruta_origen, "Word", ".docx", ("Documento de Word", "*.docx"))
-
-    def _descargar_archivo(self, ruta_origen, tipo, extension, filtro):
-        if not ruta_origen or not os.path.exists(ruta_origen):
-            messagebox.showwarning(
-                f"{tipo} no encontrado",
-                f"El archivo {tipo} de esta etiqueta ya no existe en la carpeta original."
-            )
-            return
-        destino = filedialog.asksaveasfilename(
-            title="Guardar etiqueta como",
-            initialfile=os.path.basename(ruta_origen),
-            defaultextension=extension,
-            filetypes=[filtro]
-        )
-        if not destino:
-            return
-        try:
-            shutil.copy(ruta_origen, destino)
-            messagebox.showinfo("Descargado", f"Etiqueta guardada en:\n{destino}")
-        except Exception as e:
-            messagebox.showerror("Error", str(e))
-
-    def _filtrar_etiquetas(self):
-        """Se dispara con cada tecla; espera una pausa breve (debounce) antes
-        de lanzar la búsqueda real para no escanear el historial en cada golpe
-        de tecla."""
-        if not self.lotes:
-            return
-        if self._busqueda_after_id:
-            self.root.after_cancel(self._busqueda_after_id)
-        consulta = self.entrada_busqueda.get().strip()
-        self._busqueda_after_id = self.root.after(350, lambda: self._ejecutar_busqueda(consulta))
-
-    def _ejecutar_busqueda(self, consulta):
-        self._busqueda_after_id = None
-
-        if not consulta:
-            self.modo_busqueda_etiquetas = False
-            self.etiquetas_filtradas = []
-            self.pagina_etiquetas_actual = 0
-            self._renderizar_pagina_etiquetas()
-            return
-
-        self.modo_busqueda_etiquetas = True
-        self._mostrar_mensaje_etiquetas("Buscando…")
-        self.lbl_pagina_etiquetas.configure(text="")
-        self.btn_pagina_anterior.configure(state="disabled")
-        self.btn_pagina_siguiente.configure(state="disabled")
-
-        hilo = threading.Thread(target=self._buscar_en_hilo, args=(consulta,), daemon=True)
-        hilo.start()
-
-    def _buscar_en_hilo(self, consulta):
-        consulta_norm = consulta.upper()
-        resultado = []
-        for lote in self._lotes_orden_visual():
-            ruta = lote.get("detalle_path")
-            if not ruta or not os.path.exists(ruta):
-                continue
-            try:
-                with open(ruta, "r", encoding="utf-8") as f:
-                    for linea in f:
-                        linea = linea.strip()
-                        if not linea:
-                            continue
-                        item = json.loads(linea)
-                        if (consulta_norm in (item.get("ean") or "").upper()
-                                or consulta_norm in (item.get("norma") or "").upper()):
-                            item = dict(item)
-                            item["_excel_origen"] = lote.get("nombre_excel")
-                            item["_fecha_lote"] = lote.get("fecha")
-                            item["_detalle_path"] = ruta
-                            resultado.append(item)
-            except (FileNotFoundError, json.JSONDecodeError):
-                continue
-        self.root.after(0, self._busqueda_completada, consulta, resultado)
-
-    def _busqueda_completada(self, consulta, resultado):
-        if self.entrada_busqueda.get().strip() != consulta:
-            return  # el usuario ya escribió algo más; este resultado quedó obsoleto
-        self.etiquetas_filtradas = resultado
-        self.pagina_etiquetas_actual = 0
-        self._renderizar_pagina_etiquetas()
 
     # ---------------------------------------------------------------- #
     # Página: Configuración de normas
