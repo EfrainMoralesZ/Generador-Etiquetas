@@ -4,15 +4,16 @@
 
 **Generador de Etiquetas** es una aplicación de escritorio para Windows (Python + customtkinter) que convierte un archivo Excel de productos en un lote de etiquetas individuales en PDF (con texto seleccionable/copiable) y en Word (.docx), conforme a las Normas Oficiales Mexicanas (NOM) configuradas en el sistema.
 
-Flujo en una frase: **subes un Excel → el sistema detecta la norma de cada fila por la columna `CODIGO FORMATO` → genera un PDF y un Word por etiqueta → el lote queda en un historial buscable y editable.**
+Flujo en una frase: **subes un Excel → el sistema detecta la norma de cada fila por la columna `CODIGO FORMATO` → genera un PDF y un Word por etiqueta en la carpeta que elige el usuario.**
 
-La app tiene tres secciones:
+La app tiene dos secciones:
 
 | Sección | Para qué sirve |
 |---|---|
 | **Generador** | Subir el Excel, revisar el análisis y disparar la generación de PDFs y Word |
-| **Etiquetas generadas** | Buscar, previsualizar, descargar o borrar cualquier etiqueta de cualquier lote generado (histórico completo, no solo el último) |
 | **Configuración** | Dar de alta nuevas normas o editar qué campos lleva cada una, sin tocar código |
+
+La app **no guarda un historial** de lo generado: los PDF y Word solo existen en la carpeta de salida (`Etiquetas_<excel>_<fecha>`) que se crea dentro de la ubicación que elige el usuario, y al terminar se abre esa carpeta. Si los archivos se pierden, se vuelven a generar desde el Excel.
 
 ---
 
@@ -25,7 +26,6 @@ La app tiene tres secciones:
 | Lectura de Excel | `pandas` + `openpyxl` (.xlsx) / `xlrd` (.xls) | Convertir cada fila del Excel a un `dict` |
 | Generación de PDF | `reportlab` | Escribe la etiqueta como texto real (Arial Bold incrustada) en un PDF del tamaño exacto de la etiqueta, para que el texto se pueda seleccionar, copiar y pegar |
 | Generación de Word | `python-docx` | Crea un `.docx` del mismo tamaño y acomodo (tabla de una celda con borde) para editar la etiqueta |
-| Vista previa de PDF | `PyMuPDF` (`fitz`) | Renderiza la primera página de un PDF ya generado como imagen, para el botón 👁 |
 | Empaquetado a `.exe` | `PyInstaller` | Ver [`build_exe.bat`](#9-empaquetado-build_exebat) |
 
 Todas las versiones exactas están fijadas en [`requierements`](#10-dependencias-requierements) (nombre del archivo tal cual está en el repo, con la falta de ortografía incluida).
@@ -35,6 +35,7 @@ Todas las versiones exactas están fijadas en [`requierements`](#10-dependencias
 ## 3. Estructura del repositorio
 
 ```
+
 Generador Etiquetas/
 ├── app.py                  # Interfaz gráfica completa (una sola clase, una sola ventana)
 ├── armadoEtiqueta.py        # Lógica de negocio: Excel → validación → PDF + Word
@@ -52,8 +53,6 @@ Generador Etiquetas/
     ├── fibras_nom004.json    # Catálogo de fibras naturales y químicas (NOM-004)
     ├── cuidado_nom004.json   # Frases adicionales de cuidado (NOM-004)
     ├── unidades_nom050.json  # Unidades que llevan "CONTENIDO NETO" (NOM-050)
-    ├── estado_app.json       # Manifiesto liviano de todos los lotes generados
-    ├── lotes/                # Un .jsonl por lote, con el detalle de cada etiqueta generada
     └── etiquetas/             # Excel→JSON crudo de cada archivo subido (ver ciclo de vida abajo)
 ```
 
@@ -63,7 +62,7 @@ Generador Etiquetas/
 
 ## 4. Arquitectura de datos en disco
 
-Cuatro archivos/carpetas conforman todo el estado persistente. Ninguno es una base de datos: todo es JSON o JSON Lines plano.
+El estado persistente es solo la configuración (normas y catálogos) y el volcado crudo de cada Excel subido. Ninguno es una base de datos: todo es JSON plano.
 
 ### 4.1 `data/config_etiquetas.json` — catálogo de normas
 
@@ -77,56 +76,22 @@ Diccionario `{ "NOM-XXX-...": { "campos": [...] } }`. Es la única fuente de ver
 }
 ```
 
-### 4.2 `data/estado_app.json` — manifiesto de lotes (liviano)
+### 4.2 `data/etiquetas/<nombre_excel>.json` — volcado crudo del Excel
 
-Lista de lotes generados, **sin** el detalle de cada etiqueta (eso vive aparte, ver 4.3). Se mantiene deliberadamente pequeño para que cargar el historial al abrir la app sea instantáneo sin importar cuántos lotes se acumulen.
-
-```json
-{
-  "lotes": [
-    {
-      "id": "PRUEBA_EFRA_xlsx_20260730094429",
-      "nombre_excel": "PRUEBA EFRA.xlsx",
-      "fecha": "30/07/2026 · 09:44",
-      "output_dir": "C:/Users/.../Etiquetas_PRUEBA EFRA_20260730_094429",
-      "json_path": "data/etiquetas/PRUEBA EFRA.json",
-      "detalle_path": "data/lotes/PRUEBA_EFRA_xlsx_20260730094429.jsonl",
-      "total_filas": 10711,
-      "generadas": 10343,
-      "total_detalle": 10711
-    }
-  ]
-}
-```
-
-Formato antiguo soportado por compatibilidad: si un lote trae `detalle` embebido directamente (versiones previas de la app, antes de la migración a almacenamiento modular), `_migrar_lote_a_jsonl` en `app.py` lo detecta al cargar y lo convierte automáticamente al formato nuevo, escribiendo su `.jsonl` y reescribiendo el manifiesto.
-
-### 4.3 `data/lotes/<id>.jsonl` — detalle real de cada lote
-
-Un objeto JSON por línea, uno por fila del Excel de ese lote:
-
-```jsonl
-{"fila": 1, "ean": "4501130", "marca": "SOLOGNAC", "norma": "NOM-020-SCFI-1997", "campos": ["EAN","MARCA","INSUMOS","PAIS ORIGEN","IMPORTADOR"], "error": null, "pdf_path": "C:/.../4501130_NOM-020-SCFI-1997.pdf"}
-```
-
-Esta es la fuente que alimenta la pantalla **Etiquetas generadas**. Nunca se carga completo en memoria: se lee **bajo demanda** por rango de líneas usando un índice de offsets de byte construido una sola vez por archivo (`_indice_lote`), y solo para los lotes que efectivamente caen dentro de la página que se está mostrando (`_leer_pagina_historial`).
-
-### 4.4 `data/etiquetas/<nombre_excel>.json` — volcado crudo del Excel
-
-Lista de `dict` con **todas las columnas del Excel tal cual**, sin procesar. Es un artefacto de depuración/trazabilidad (permite inspeccionar exactamente qué leyó `pandas` de cada celda), no lo usa la pantalla "Etiquetas generadas".
+Lista de `dict` con **todas las columnas del Excel tal cual**, sin procesar. Es un artefacto de depuración/trazabilidad (permite inspeccionar exactamente qué leyó `pandas` de cada celda); la app no lo vuelve a leer.
 
 **Ciclo de vida** (lo más particular del proyecto — ha cambiado varias veces durante el desarrollo, esta es la versión vigente):
 
 1. Al **subir** un Excel, `excel_a_json` lo escribe de inmediato en `data/etiquetas/<nombre>.json` (para poder inspeccionarlo aunque el usuario nunca termine de generar).
 2. Si el usuario **nunca hace clic en "Generar Etiquetas"** y quita el archivo (botón ✕) o carga uno distinto, `app._limpiar_json_abandonado()` borra ese `.json` — no debe quedar huérfano un archivo que nunca se usó.
-3. Si el usuario **sí genera** las etiquetas, `app._generacion_completada` marca `self._archivo_generado = True` y el `.json` se conserva **permanentemente**, junto con el resto del historial del lote en `data/lotes/`.
+3. Si el usuario **sí genera** las etiquetas, `app._generacion_completada` marca `self._archivo_generado = True` y el `.json` se conserva **permanentemente**.
 
 ```mermaid
 flowchart LR
     A[Subir Excel] --> B["excel_a_json() escribe\ndata/etiquetas/&lt;nombre&gt;.json"]
     B --> C{"¿Se generan\nlas etiquetas?"}
     C -- "No — se quita\no se carga otro" --> D["_limpiar_json_abandonado()\nborra el .json"]
-    C -- "Sí" --> E["Se conserva para siempre\n(junto al lote en data/lotes/)"]
+    C -- "Sí" --> E["Se conserva para siempre"]
 ```
 
 ---
@@ -142,9 +107,8 @@ flowchart TD
     Habilita --> Click["Usuario hace clic en Generar"]
     Click --> Gen["generar_etiquetas_desde_excel()\n(hilo aparte)"]
     Gen --> PorFila["Por cada fila:\n_analizar_fila → calcular_plantilla → guardar_plantilla_pdf / guardar_plantilla_docx"]
-    PorFila --> Lote["Se arma el 'detalle' del lote\n(ean, marca, norma, error, pdf_path)"]
-    Lote --> Guardar["Se guarda en data/lotes/&lt;id&gt;.jsonl\n+ se agrega al manifiesto estado_app.json"]
-    Guardar --> Historial["Visible en 'Etiquetas generadas'\npara siempre (buscar, previsualizar, descargar, borrar)"]
+    PorFila --> Resumen["Resumen en 'Actividad reciente'\n(generadas / filas con problemas)"]
+    Resumen --> Abrir["Se abre la carpeta de salida\ncon los PDF y Word"]
 ```
 
 Puntos clave de este flujo:
@@ -201,23 +165,12 @@ Si la fila trae asignación, los archivos se llaman como el título (`TJX028 CRE
 
 ### 6.2 `app.py` — interfaz gráfica
 
-Una sola clase, `GenerdorEtiquetas`, que construye la ventana en `__init__` y entra a `self.root.mainloop()`. No hay separación de vistas en archivos aparte: las tres páginas (Generador, Etiquetas generadas, Configuración) son métodos `_crear_pagina_*` dentro de la misma clase, montados una vez y mostrados/ocultados con `.pack()` / `.pack_forget()` — nunca se destruyen.
+Una sola clase, `GenerdorEtiquetas`, que construye la ventana en `__init__` y entra a `self.root.mainloop()`. No hay separación de vistas en archivos aparte: las dos páginas (Generador y Configuración) son métodos `_crear_pagina_*` dentro de la misma clase, montados una vez y mostrados/ocultados con `.pack()` / `.pack_forget()` — nunca se destruyen.
 
 #### Página Generador
 `_crear_pagina_generador`, `_render_dropzone_*`, `_construir_stepper`, `_cargar_archivo`, `_analizar_en_hilo` / `_analisis_completado`, `generar_pdf`, `_generar_en_hilo` / `_generacion_completada`.
 
 Stepper de 4 pasos (`Archivo cargado → Analizando datos → Generando PDF y Word → Finalizado`), zona de "Actividad reciente" que va acumulando entradas con `_agregar_actividad`, y un banner final de éxito/error.
-
-#### Página Etiquetas generadas
-La más compleja de la app, con tres optimizaciones deliberadas (detalladas en la [sección 8](#8-rendimiento-y-decisiones-de-diseño)):
-
-- **Paginación** (`ETIQUETAS_POR_PAGINA = 50`) en vez de listar todo el historial.
-- **Lectura perezosa por rango de bytes** (`_indice_lote`, `_leer_lineas_lote`, `_leer_pagina_historial`) — nunca se abre un `.jsonl` completo salvo que la búsqueda lo requiera.
-- **Pool de widgets reutilizados** (`_crear_fila_etiqueta_widgets` + `_actualizar_fila_etiqueta`) en vez de destruir y reconstruir las filas en cada cambio de página.
-
-Búsqueda por EAN o norma con *debounce* de 350&nbsp;ms (`_filtrar_etiquetas` → `_ejecutar_busqueda` → hilo `_buscar_en_hilo` → `_busqueda_completada`), que escanea todos los `.jsonl` línea por línea (no hay índice de texto — es una búsqueda lineal, aceptable porque corre en segundo plano y no bloquea la interfaz).
-
-Cada fila tiene cuatro acciones: 👁 vista previa (`_previsualizar_pdf`, renderiza la primera página del PDF con PyMuPDF), ⬇ descargar (`_descargar_pdf`, copia el PDF a donde el usuario elija), ⬇ descargar Word (`_descargar_word`, igual con el `.docx`) y 🗑 eliminar (`_confirmar_eliminar_etiqueta` → `_eliminar_etiqueta`, que reescribe el `.jsonl` sin esa línea, borra el PDF y el Word, y si el lote se queda en cero etiquetas lo retira por completo del historial).
 
 #### Página Configuración
 `_crear_pagina_configuracion` + `_refrescar_lista_normas` / `_refrescar_editor_norma`. Panel izquierdo con la lista de normas (clic para seleccionar), panel derecho como editor: agregar/quitar campos (`_agregar_campo_editor` / `_quitar_campo_editor`), crear norma nueva (`_iniciar_nueva_norma`), guardar (`_guardar_norma_editor`, delega la validación y persistencia a `configuracion.py`) o eliminar (`_eliminar_norma_editor`, con confirmación).
@@ -229,9 +182,6 @@ El editor de una norma existente tiene tres pestañas (`CTkTabview`):
 - **Catálogos** (`_renderizar_catalogos_editor`, solo si la norma tiene alguno): selector de catálogo, búsqueda, lista (un `tk.Listbox` nativo; una fila de widgets CTk por elemento tardaba segundos con ~70 fibras) y agregar / editar (doble clic) / quitar (con confirmación). Cada cambio se guarda al momento.
 
 Las pestañas Reglas y Catálogos se arman al abrirlas (`_cambiar_pestana_editor`). Una norma nueva solo muestra sus campos: sus reglas dependen de su número y se ven una vez guardada.
-
-#### Funciones a nivel de módulo (fuera de la clase)
-Gestión del manifiesto de lotes: `_slug`, `_ruta_lote_unica`, `_guardar_detalle_lote`, `_migrar_lote_a_jsonl`, `_cargar_manifiesto_lotes`, `_guardar_manifiesto_lotes`.
 
 ### 6.3 `configuracion.py` — CRUD de normas
 
@@ -304,14 +254,12 @@ Si la fila trae asignación (`ASIGN`), cada etiqueta se guarda con el título de
 
 ## 8. Rendimiento y decisiones de diseño
 
-Estas cuatro decisiones existen porque el volumen real de datos (lotes de ~10,000 etiquetas, y varios lotes acumulándose con el tiempo) rompía la implementación ingenua original. Se documentan aquí porque no son obvias leyendo el código aislado.
+Estas decisiones existen porque el volumen real de datos (lotes de ~10,000 etiquetas) rompía la implementación ingenua original. Se documentan aquí porque no son obvias leyendo el código aislado.
 
 | Problema original | Síntoma | Solución |
 |---|---|---|
-| "Etiquetas generadas" construía un widget de Tkinter por cada etiqueta del lote (~7 widgets × 10,000+ filas) | La app se congelaba varios minutos al abrir esa pestaña | **Paginación** a 50 filas por página (`ETIQUETAS_POR_PAGINA`) |
-| `estado_app.json` guardaba el detalle completo de cada lote embebido | El archivo crecía sin límite (4+&nbsp;MB por lote de 10,000 filas) y tardaba en cargar/guardar en cada operación | **Separar manifiesto (liviano) de detalle** (`data/lotes/*.jsonl`), leído perezosamente por rango |
-| Cada cambio de página destruía y reconstruía todas las filas | Parpadeo/"pixelado" visible — CustomTkinter dibuja mal los bordes redondeados de un widget recién creado hasta que su geometría se asienta | **Pool de widgets reutilizados**: se crean una vez y solo se reconfigura su contenido |
-| La lectura de página y la búsqueda ocurrían en el hilo de UI | Cambiar de página o escribir en el buscador se sentía trabado | Ambas corren en `threading.Thread` con un **ID de petición** para descartar resultados obsoletos si el usuario navega antes de que termine (`_peticion_pagina_id`, chequeo de `consulta` vigente en `_busqueda_completada`) |
+| El análisis y la generación ocurrían en el hilo de UI | La ventana se congelaba mientras se leía el Excel o se generaban miles de etiquetas | Ambos corren en `threading.Thread`. La barra de progreso solo se actualiza cuando cambia el porcentaje entero, porque un `after()` por fila satura la cola de eventos de Tk |
+| Mostrar todas las filas de un lote en la ventana de análisis | Miles de widgets de Tkinter la congelarían al abrirla | **Paginación** de la tabla de análisis (`FILAS_POR_PAGINA_ANALISIS = 200`) |
 
 Patrón repetido en toda la app para evitar bloquear el hilo de Tkinter: *lanzar hilo → hilo hace el trabajo pesado → `self.root.after(0, callback, resultado)` entrega el resultado de vuelta al hilo principal para tocar la UI.* Tkinter no es thread-safe, así que **ningún hilo secundario toca un widget directamente** — siempre pasa por `root.after`.
 
@@ -332,7 +280,8 @@ python -m PyInstaller --noconfirm --clean --windowed --onefile ^
 
 Notas:
 - `--hidden-import openpyxl` / `xlrd`: pandas los carga dinámicamente según la extensión del archivo (`.xlsx` vs `.xls`), y el análisis estático de PyInstaller no siempre los detecta solo.
-- `--collect-all tkinterdnd2` / `pymupdf`: ambas librerías traen archivos binarios/de datos no-Python (paquete Tcl de `tkdnd`, recursos de `MuPDF`) que PyInstaller no incluye automáticamente sin este flag.
+- `--collect-all tkinterdnd2`: trae archivos binarios no-Python (paquete Tcl de `tkdnd`) que PyInstaller no incluye automáticamente sin este flag.
+- `--collect-all pymupdf` quedó de la pantalla "Etiquetas generadas" (vista previa de PDF), que ya se quitó. El código ya no importa `fitz`, así que se puede eliminar del script para que el `.exe` pese menos.
 - **Después del build**, el script copia `data/config_etiquetas.json` a `dist/data/config_etiquetas.json`. Es necesario porque, como se explicó en la [sección 3](#3-estructura-del-repositorio), la app resuelve `data/` como ruta relativa al directorio de ejecución — empaquetar la carpeta con `--add-data` no serviría porque PyInstaller la extraería a una carpeta temporal (`sys._MEIPASS`) que el código nunca consulta.
 - El ejecutable resultante (`dist/GeneradorEtiquetas.exe`) debe distribuirse **junto con** `dist/data/`, no solo, para poder arrancar.
 
@@ -350,6 +299,6 @@ Las relevantes en runtime están descritas en la [sección 2](#2-stack-tecnológ
 
 - **Un solo usuario, sin bloqueo de archivos concurrente.** Si dos instancias de la app corrieran a la vez sobre la misma carpeta `data/`, podrían pisarse escrituras (no hay locking).
 - **Específico de Windows:** usa `os.startfile` para abrir carpetas del explorador, y la carga de fuente (`RUTAS_FUENTE`) prioriza rutas de Windows (`C:/Windows/Fonts/arialbd.ttf`) con un *fallback* a Liberation Sans (típico de Linux) y finalmente a la fuente por defecto de Pillow si ninguna se encuentra.
-- **Búsqueda sin índice:** escanea todos los `.jsonl` línea por línea; para historiales muy grandes (varias decenas de miles de etiquetas acumuladas) empieza a tomar un tiempo perceptible, aunque corre en segundo plano y no congela la interfaz.
+- **Sin historial de lo generado:** la app no recuerda lotes anteriores. Las instalaciones que vienen de versiones previas pueden tener `data/estado_app.json` y `data/lotes/`; ya no se usan y se pueden borrar.
 - **La particularidad de `FORRO`** descrita en [7.2](#72-formateo-especial-de-campos).
 - **`data/etiquetas/` no se limpia retroactivamente:** la lógica de "borrar si nunca se generó" solo aplica hacia adelante, a partir de la versión actual del código — archivos huérfanos de sesiones anteriores no se eliminan automáticamente.
