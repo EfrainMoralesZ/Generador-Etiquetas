@@ -49,8 +49,8 @@ CATALOGOS = {
         {
             "id": "cuidado_adicionales",
             "titulo": "Frases adicionales de cuidado",
-            "descripcion": "Frases que pueden ir en cualquier parte de las instrucciones de cuidado sin "
-                           "afectar el orden (ej. \"Lavar por separado\").",
+            "descripcion": "Frases que pueden ir en las instrucciones de cuidado sin contar como una de las "
+                           "partes obligatorias (ej. \"No planchar los adornos\" no cuenta como planchado).",
             "ruta": nom004.CATALOGO_CUIDADO_PATH, "clave": "adicionales", "inicial": nom004.ADICIONALES,
         },
     ],
@@ -103,12 +103,9 @@ VALIDACIONES = {
         ("Orden de predominancia", "Las fibras van de mayor a menor porcentaje."),
         ("Instrucciones de cuidado completas",
          "Si la celda de cuidado trae texto, debe incluir tipo de lavado, temperatura (cuando el lavado "
-         "es a mano o a máquina), blanqueo, secado y planchado. Si viene vacía, la etiqueta se imprime "
-         "sin cuidado."),
-        ("Orden de las instrucciones",
-         "Las partes del cuidado deben ir en este orden: "
-         + ", ".join(nombre for nombre, _ in nom004.PARTES_CUIDADO.values())
-         + ". Las frases adicionales del catálogo pueden ir en cualquier parte."),
+         "es a mano o a máquina), blanqueo, secado y planchado, en cualquier orden. Si viene vacía, la "
+         "etiqueta se imprime sin cuidado. Con la casilla \"Bases de ULTA\" marcada el cuidado no se "
+         "revisa y se imprime tal como viene declarado."),
         ("Celdas que no se revisan", f"Insumo, forro o cuidado vacíos o con {_NO_REVISADAS}."),
     ],
     nom141.NUMERO_NORMA: [

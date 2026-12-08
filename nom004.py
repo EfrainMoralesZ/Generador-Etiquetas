@@ -14,7 +14,7 @@ NUMERO_NORMA = 4
 # Catálogo editable de fibras: si no existe se crea con las fibras iniciales.
 CATALOGO_FIBRAS_PATH = os.path.join("data", "fibras_nom004.json")
 # Frases adicionales de cuidado (editables): se permiten en cualquier parte del
-# texto y no cuentan para el orden de las instrucciones.
+# texto y no cuentan como una de las partes obligatorias de las instrucciones.
 CATALOGO_CUIDADO_PATH = os.path.join("data", "cuidado_nom004.json")
 
 FIBRAS_NATURALES = [
@@ -108,8 +108,10 @@ class Nom004Validador:
 
     # ---------- fila completa ----------
 
-    def revisar(self, fila: dict[str, Any]) -> list[dict[str, Any]]:
-        """Todas las reglas revisadas: [{columna, regla, ok, mensaje}]."""
+    def revisar(self, fila: dict[str, Any], revisar_cuidado: bool = True) -> list[dict[str, Any]]:
+        """Todas las reglas revisadas: [{columna, regla, ok, mensaje}].
+        Con `revisar_cuidado=False` (bases de ULTA) el CUIDADO no se revisa y se
+        imprime tal como viene declarado."""
         revision: list[dict[str, Any]] = []
 
         for columnas, que in ((COLUMNAS_INSUMO, "insumo"), (COLUMNAS_FORRO, "forro")):
@@ -120,7 +122,7 @@ class Nom004Validador:
         # El cuidado es opcional (como la talla): si la celda viene vacía no se
         # revisa y la etiqueta se imprime sin él; si trae texto, debe cumplir.
         columna, valor = self._celda(fila, COLUMNAS_CUIDADO)
-        if columna is not None and not self._no_aplica(valor):
+        if revisar_cuidado and columna is not None and not self._no_aplica(valor):
             revision += [{"columna": columna, **r} for r in self.revisar_cuidado(valor)]
 
         return revision
@@ -323,22 +325,12 @@ class Nom004Validador:
         if "planchar" not in posiciones:
             faltan.append(nombre("planchar"))
 
-        reglas: list[dict[str, Any]] = [
+        # Solo se exige que vengan todas; el orden en que vengan no se revisa.
+        return [
             {"regla": "Instrucciones completas", "ok": True, "mensaje": "Cuidado: trae lavado, temperatura, blanqueo, secado y planchado."}
             if not faltan else
             {"regla": "Instrucciones completas", "ok": False, "mensaje": "Faltan en las instrucciones de cuidado: " + ", ".join(faltan) + "."}
         ]
-
-        en_texto = sorted(posiciones, key=lambda c: posiciones[c])
-        esperado = [c for c in PARTES_CUIDADO if c in posiciones]
-        reglas.append(
-            {"regla": "Orden de las instrucciones", "ok": True, "mensaje": "Cuidado: en el orden establecido."}
-            if en_texto == esperado else
-            {"regla": "Orden de las instrucciones", "ok": False,
-             "mensaje": "Instrucciones de cuidado fuera de orden. Vienen: " + ", ".join(map(nombre, en_texto))
-                        + ". Deben ir: " + ", ".join(map(nombre, esperado)) + "."}
-        )
-        return reglas
 
     # ---------- utilidades ----------
 

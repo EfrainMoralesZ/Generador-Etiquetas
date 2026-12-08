@@ -265,13 +265,16 @@ def _filas_sin_codigo_formato(registros):
         if not (buscar_valor_columna(fila, COLUMNA_NORMA) or "").strip()
     ]
 
-def _revisar_normas(registros):
+def _revisar_normas(registros, bases_ulta=False):
     """Revisa las reglas de la NOM-004 (insumo, forro y cuidado) y de la
     NOM-141 (leyendas precautorias) en las filas de esas normas. Las leyendas
     de la NOM-189 no se revisan aquí: las evalúa el ejecutivo técnico a mano
     (ver generar_etiquetas_desde_excel, filas_sin_leyendas). Devuelve
     {fila: (revision, observaciones)}; si alguna fila trae observaciones no se
-    genera nada del lote hasta corregir el Excel."""
+    genera nada del lote hasta corregir el Excel.
+
+    `bases_ulta`: en las bases de ULTA el CUIDADO no se revisa; se imprime tal
+    como viene declarado."""
     validador = None
     resultado = {}
     for idx, fila in enumerate(registros, start=1):
@@ -279,7 +282,7 @@ def _revisar_normas(registros):
         if numero == NUMERO_NOM004:
             if validador is None:
                 validador = Nom004Validador(fibras=cargar_catalogo_fibras(), adicionales=cargar_adicionales_cuidado())
-            revision = validador.revisar(fila)
+            revision = validador.revisar(fila, revisar_cuidado=not bases_ulta)
         elif numero == nom141.NUMERO_NORMA:
             revision = nom141.revisar(
                 _primer_valor(fila, COLUMNAS_DESCRIPCION), _primer_valor(fila, ("LEYENDAS",)),
@@ -294,14 +297,15 @@ def _filas_con_observaciones(revisiones):
     """[(fila, observaciones)] de las filas que no cumplen alguna regla."""
     return [(idx, obs) for idx, (_, obs) in revisiones.items() if obs]
 
-def previsualizar_etiquetas_desde_excel(excel_path, config_path=DEFAULT_CONFIG_PATH, json_dir=DEFAULT_JSON_DIR):
+def previsualizar_etiquetas_desde_excel(excel_path, config_path=DEFAULT_CONFIG_PATH, json_dir=DEFAULT_JSON_DIR,
+                                        bases_ulta=False):
     """Analiza el Excel y arma un resumen (fila, EAN, marca, norma, campos, error)
     sin generar imágenes ni PDFs, para que el usuario verifique antes de generar."""
     config = cargar_config_etiquetas(config_path)
     mapa_numero_a_norma = construir_mapa_numero_a_norma(config)
 
     registros, json_path = excel_a_json(excel_path, json_dir)
-    revisiones = _revisar_normas(registros)
+    revisiones = _revisar_normas(registros, bases_ulta=bases_ulta)
 
     detalle = []
     for idx, fila in enumerate(registros, start=1):
@@ -352,13 +356,16 @@ def generar_etiquetas_desde_excel(
     log_callback=None,
     filas_sin_leyendas=(),
     formato=FORMATO_PDF_WORD,
+    bases_ulta=False,
 ):
     """`filas_sin_leyendas`: números de fila de la NOM-189 que el ejecutivo
     técnico marcó como libres de leyendas precautorias; se imprimen sin el
     campo LEYENDAS.
 
     `formato`: FORMATO_PDF_WORD (hoja membretada en .pdf y .docx) o
-    FORMATO_PNG (solo la etiqueta como imagen .png)."""
+    FORMATO_PNG (solo la etiqueta como imagen .png).
+
+    `bases_ulta`: no se revisa el CUIDADO; se imprime tal como viene."""
     if formato not in (FORMATO_PDF_WORD, FORMATO_PNG):
         raise ValueError(f"Formato de salida desconocido: {formato}")
     filas_sin_leyendas = set(filas_sin_leyendas)
@@ -391,7 +398,7 @@ def generar_etiquetas_desde_excel(
             "cada etiqueta, así que hay que completarla en todas las filas antes de generar."
         )
 
-    filas_con_observaciones = _filas_con_observaciones(_revisar_normas(registros))
+    filas_con_observaciones = _filas_con_observaciones(_revisar_normas(registros, bases_ulta=bases_ulta))
     if filas_con_observaciones:
         filas_txt = ", ".join(str(f) for f, _ in filas_con_observaciones[:15])
         extra = "…" if len(filas_con_observaciones) > 15 else ""

@@ -79,6 +79,8 @@ class GenerdorEtiquetas:
         self._ventana_analisis = None
         # Filas NOM-189 que el ejecutivo técnico marcó "Libre de leyendas precautorias".
         self._filas_sin_leyendas = set()
+        # Cada análisis lleva un id; solo se usa el resultado del más reciente.
+        self._analisis_id = 0
 
         self._normas_config = {}
         self._norma_seleccionada = None
@@ -222,6 +224,23 @@ class GenerdorEtiquetas:
         )
         stepper_card.pack(fill="x", pady=(0, 16))
         self._construir_stepper(stepper_card)
+
+        # Bases de ULTA: la columna CUIDADO no se valida; se imprime tal como viene.
+        self.var_bases_ulta = ctk.BooleanVar(value=False)
+        opciones = ctk.CTkFrame(centro, fg_color="transparent")
+        opciones.pack(fill="x", pady=(0, 12))
+        self.chk_bases_ulta = ctk.CTkCheckBox(
+            opciones, text="Bases de ULTA", font=("Segoe UI", 12, "bold"),
+            text_color=STYLE["texto_oscuro"], variable=self.var_bases_ulta,
+            fg_color=STYLE["primario"], hover_color=STYLE["primario_hover"],
+            checkmark_color=STYLE["texto_oscuro"], border_color=STYLE["texto_secundario"],
+            command=self._cambio_bases_ulta
+        )
+        self.chk_bases_ulta.pack(side="left")
+        ctk.CTkLabel(
+            opciones, text="  No valida la columna CUIDADO; se imprime tal como viene declarada.",
+            font=FONT_TINY, text_color=STYLE["texto_secundario"]
+        ).pack(side="left")
 
         self.btn_generar = ctk.CTkButton(
             centro, text="🚀  Generar Etiquetas", font=FONT_SUBTITLE, height=54,
@@ -437,12 +456,19 @@ class GenerdorEtiquetas:
         self._json_path_actual = None
         self._archivo_generado = False
 
-    def _cargar_archivo(self, ruta):
+    def _cambio_bases_ulta(self):
+        """Al marcar/desmarcar "Bases de ULTA" se vuelve a analizar el archivo
+        cargado, porque cambia si se revisa o no la columna CUIDADO."""
+        if self.excel_path:
+            self._cargar_archivo(self.excel_path, conservar_sin_leyendas=True)
+
+    def _cargar_archivo(self, ruta, conservar_sin_leyendas=False):
         self._limpiar_json_abandonado()
 
         self.excel_path = ruta
         self.resultado_analisis = None
-        self._filas_sin_leyendas = set()
+        if not conservar_sin_leyendas:
+            self._filas_sin_leyendas = set()
         self._render_dropzone_archivo(ruta)
         self.btn_generar.configure(state="disabled")
         self.btn_analisis.configure(state="disabled")
@@ -456,13 +482,22 @@ class GenerdorEtiquetas:
         self._limpiar_frame(self.actividad_scroll)
 
         self._agregar_actividad("📥", "Archivo cargado", os.path.basename(ruta))
-        self._agregar_actividad("🔍", "Analizando datos", "Validando información y aplicando reglas")
+        bases_ulta = self.var_bases_ulta.get()
+        self._agregar_actividad(
+            "🔍", "Analizando datos",
+            "Validando información y aplicando reglas"
+            + (" (bases de ULTA: sin validar CUIDADO)" if bases_ulta else "")
+        )
 
-        hilo = threading.Thread(target=self._analizar_en_hilo, args=(ruta,), daemon=True)
+        self._analisis_id += 1
+        hilo = threading.Thread(
+            target=self._analizar_en_hilo, args=(ruta, bases_ulta, self._analisis_id), daemon=True
+        )
         hilo.start()
 
     def _quitar_archivo(self):
         self._limpiar_json_abandonado()
+        self._analisis_id += 1  # descarta un análisis que siga en curso
 
         self.excel_path = None
         self.resultado_analisis = None
@@ -477,12 +512,18 @@ class GenerdorEtiquetas:
         self._render_dropzone_vacio()
         self._registrar_drop_target()
 
-    def _analizar_en_hilo(self, ruta):
+    def _analizar_en_hilo(self, ruta, bases_ulta, analisis_id):
+        # Si el usuario cambia la casilla de ULTA (o el archivo) mientras se
+        # analiza, solo cuenta el análisis más reciente.
+        def entregar(funcion, valor):
+            if analisis_id == self._analisis_id:
+                funcion(valor)
         try:
-            resultado = previsualizar_etiquetas_desde_excel(ruta)
-            self.root.after(0, self._analisis_completado, resultado)
+            resultado = previsualizar_etiquetas_desde_excel(ruta, bases_ulta=bases_ulta)
+            resultado["bases_ulta"] = bases_ulta
+            self.root.after(0, entregar, self._analisis_completado, resultado)
         except Exception as e:
-            self.root.after(0, self._analisis_fallido, str(e))
+            self.root.after(0, entregar, self._analisis_fallido, str(e))
 
     def _analisis_completado(self, resultado):
         self.resultado_analisis = resultado
@@ -908,6 +949,7 @@ class GenerdorEtiquetas:
         carpeta_salida = os.path.join(carpeta_padre, f"Etiquetas_{nombre_excel}_{marca_tiempo}")
 
         self.btn_generar.configure(state="disabled")
+        self.chk_bases_ulta.configure(state="disabled")
         self.estado_pasos[2] = "progreso"
         self._actualizar_stepper()
         self.progress.set(0)
@@ -934,7 +976,8 @@ class GenerdorEtiquetas:
 
         hilo = threading.Thread(
             target=self._generar_en_hilo,
-            args=(self.excel_path, carpeta_salida, on_log, set(self._filas_sin_leyendas), formato),
+            args=(self.excel_path, carpeta_salida, on_log, set(self._filas_sin_leyendas), formato,
+                  self.resultado_analisis.get("bases_ulta", False)),
             daemon=True
         )
         hilo.start()
@@ -943,11 +986,11 @@ class GenerdorEtiquetas:
         self.progress.set(pct)
         self.lbl_progreso.configure(text=f"{int(pct * 100)}%")
 
-    def _generar_en_hilo(self, excel_path, carpeta_salida, on_log, filas_sin_leyendas, formato):
+    def _generar_en_hilo(self, excel_path, carpeta_salida, on_log, filas_sin_leyendas, formato, bases_ulta):
         try:
             resultado = generar_etiquetas_desde_excel(
                 excel_path, carpeta_salida, log_callback=on_log, filas_sin_leyendas=filas_sin_leyendas,
-                formato=formato,
+                formato=formato, bases_ulta=bases_ulta,
             )
             self.root.after(0, self._generacion_completada, resultado)
         except Exception as e:
@@ -961,6 +1004,7 @@ class GenerdorEtiquetas:
         self.progress.set(1.0)
         self.lbl_progreso.configure(text="100%")
         self.btn_generar.configure(state="normal")
+        self.chk_bases_ulta.configure(state="normal")
 
         self._agregar_actividad(
             "📦", f"{self.NOMBRE_FORMATO.get(resultado.get('formato'), 'Archivos')} generados",
@@ -985,6 +1029,7 @@ class GenerdorEtiquetas:
         self.estado_pasos[2] = "pendiente"
         self._actualizar_stepper()
         self.btn_generar.configure(state="normal")
+        self.chk_bases_ulta.configure(state="normal")
         self._agregar_actividad("❌", "Error al generar", mensaje)
         self._mostrar_banner_resultado(False, {"mensaje": mensaje})
         messagebox.showerror("Error", mensaje)
