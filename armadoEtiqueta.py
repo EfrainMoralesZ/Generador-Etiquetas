@@ -13,8 +13,12 @@ from nom050 import NUMERO_NORMA as NUMERO_NOM050, formatear_contenido
 import nom141
 import nom189
 from plantilla_asignaciones import (
-    MEMBRETE_PATH, calcular_plantilla, guardar_plantilla_docx, guardar_plantilla_pdf,
+    MEMBRETE_PATH, calcular_plantilla, guardar_plantilla_docx, guardar_plantilla_pdf, guardar_plantilla_png,
 )
+
+# Formatos de salida de generar_etiquetas_desde_excel.
+FORMATO_PDF_WORD = "pdf_word"  # hoja membretada en PDF y Word
+FORMATO_PNG = "png"            # solo la etiqueta como imagen
 
 DEFAULT_CONFIG_PATH = os.path.join("data", "config_etiquetas.json")
 DEFAULT_JSON_DIR = os.path.join("data", "etiquetas")
@@ -347,10 +351,16 @@ def generar_etiquetas_desde_excel(
     json_dir=DEFAULT_JSON_DIR,
     log_callback=None,
     filas_sin_leyendas=(),
+    formato=FORMATO_PDF_WORD,
 ):
     """`filas_sin_leyendas`: números de fila de la NOM-189 que el ejecutivo
     técnico marcó como libres de leyendas precautorias; se imprimen sin el
-    campo LEYENDAS."""
+    campo LEYENDAS.
+
+    `formato`: FORMATO_PDF_WORD (hoja membretada en .pdf y .docx) o
+    FORMATO_PNG (solo la etiqueta como imagen .png)."""
+    if formato not in (FORMATO_PDF_WORD, FORMATO_PNG):
+        raise ValueError(f"Formato de salida desconocido: {formato}")
     filas_sin_leyendas = set(filas_sin_leyendas)
 
     def log(mensaje):
@@ -358,8 +368,8 @@ def generar_etiquetas_desde_excel(
             log_callback(mensaje)
 
     # Sin el membrete no se puede armar ninguna hoja; se avisa una sola vez
-    # en lugar de marcar error en cada fila.
-    if not os.path.exists(MEMBRETE_PATH):
+    # en lugar de marcar error en cada fila. El PNG no lleva membrete.
+    if formato == FORMATO_PDF_WORD and not os.path.exists(MEMBRETE_PATH):
         raise FileNotFoundError(
             f"No se encontró el membrete '{MEMBRETE_PATH}'. Debe estar en la carpeta img "
             "junto a la aplicación."
@@ -411,6 +421,7 @@ def generar_etiquetas_desde_excel(
             "error": item["error"],
             "pdf_path": None,
             "docx_path": None,
+            "png_path": None,
         }
 
         if item["error"]:
@@ -441,8 +452,11 @@ def generar_etiquetas_desde_excel(
 
         ruta_base = _ruta_salida_unica(carpeta_norma, nombre_base, nombres_usados)
         try:
-            ruta_pdf = guardar_plantilla_pdf(plantilla, ruta_base + ".pdf")
-            ruta_docx = guardar_plantilla_docx(plantilla, ruta_base + ".docx")
+            if formato == FORMATO_PNG:
+                ruta_png = guardar_plantilla_png(plantilla, ruta_base + ".png")
+            else:
+                ruta_pdf = guardar_plantilla_pdf(plantilla, ruta_base + ".pdf")
+                ruta_docx = guardar_plantilla_docx(plantilla, ruta_base + ".docx")
         except Exception as e:
             mensaje = f"error guardando la etiqueta ({e})"
             errores.append(f"Fila {idx}: {mensaje}")
@@ -450,11 +464,16 @@ def generar_etiquetas_desde_excel(
             detalle.append(registro)
             continue
 
-        registro["pdf_path"] = ruta_pdf
-        registro["docx_path"] = ruta_docx
-        archivos_generados.append(ruta_pdf)
-        archivos_word.append(ruta_docx)
-        log(f"Fila {idx}: etiqueta guardada -> {os.path.basename(ruta_base)} (.pdf y .docx)")
+        if formato == FORMATO_PNG:
+            registro["png_path"] = ruta_png
+            archivos_generados.append(ruta_png)
+            log(f"Fila {idx}: etiqueta guardada -> {os.path.basename(ruta_base)} (.png)")
+        else:
+            registro["pdf_path"] = ruta_pdf
+            registro["docx_path"] = ruta_docx
+            archivos_generados.append(ruta_pdf)
+            archivos_word.append(ruta_docx)
+            log(f"Fila {idx}: etiqueta guardada -> {os.path.basename(ruta_base)} (.pdf y .docx)")
         detalle.append(registro)
 
     if not archivos_generados:
@@ -470,6 +489,7 @@ def generar_etiquetas_desde_excel(
         "output_dir": output_dir,
         "archivos": archivos_generados,
         "archivos_word": archivos_word,
+        "formato": formato,
         "detalle": detalle,
     }
 

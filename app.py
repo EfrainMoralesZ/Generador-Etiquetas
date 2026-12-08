@@ -13,7 +13,10 @@ except Exception:
     DND_FILES = None
     TkinterDnD = None
 
-from armadoEtiqueta import es_nom189, generar_etiquetas_desde_excel, previsualizar_etiquetas_desde_excel
+from armadoEtiqueta import (
+    FORMATO_PDF_WORD, FORMATO_PNG, es_nom189, generar_etiquetas_desde_excel,
+    previsualizar_etiquetas_desde_excel,
+)
 import catalogos
 import configuracion
 import reglas_normas
@@ -63,7 +66,8 @@ def _formato_tamano(num_bytes):
 
 class GenerdorEtiquetas:
 
-    PASOS = ["Archivo cargado", "Analizando datos", "Generando PDF y Word", "Finalizado"]
+    PASOS = ["Archivo cargado", "Analizando datos", "Generando etiquetas", "Finalizado"]
+    NOMBRE_FORMATO = {FORMATO_PDF_WORD: "PDF y Word", FORMATO_PNG: "PNG"}
 
     def __init__(self):
         self.excel_path = None
@@ -223,11 +227,11 @@ class GenerdorEtiquetas:
             centro, text="🚀  Generar Etiquetas", font=FONT_SUBTITLE, height=54,
             fg_color=STYLE["primario"], hover_color=STYLE["primario_hover"],
             text_color=STYLE["texto_oscuro"], corner_radius=12,
-            state="disabled", command=self.generar_pdf
+            state="disabled", command=self._elegir_formato
         )
         self.btn_generar.pack(fill="x")
         ctk.CTkLabel(
-            centro, text="Se generará un archivo PDF y uno de Word (.docx) por cada etiqueta detectada.",
+            centro, text="Elige si quieres un PDF y un Word (.docx) por etiqueta, o solo la imagen PNG de cada etiqueta.",
             font=FONT_TINY, text_color=STYLE["texto_secundario"]
         ).pack(anchor="w", pady=(6, 0))
         self.btn_analisis = ctk.CTkButton(
@@ -828,7 +832,70 @@ class GenerdorEtiquetas:
         self._agregar_actividad("❌", "Error al analizar", mensaje)
         messagebox.showerror("Error", mensaje)
 
-    def generar_pdf(self):
+    def _elegir_formato(self):
+        """Ventana para elegir qué generar: PDF y Word, o solo PNG de las etiquetas."""
+        if not self.excel_path or not self.resultado_analisis:
+            return
+
+        ventana = ctk.CTkToplevel(self.root)
+        ventana.title("Generar etiquetas")
+        ventana.resizable(False, False)
+        ventana.configure(fg_color=STYLE["fondo"])
+        ventana.transient(self.root)
+
+        ctk.CTkLabel(
+            ventana, text="¿Qué quieres generar?", font=FONT_SUBTITLE,
+            text_color=STYLE["texto_oscuro"]
+        ).pack(anchor="w", padx=24, pady=(20, 4))
+        ctk.CTkLabel(
+            ventana, text=f"{self.resultado_analisis['listas']} etiqueta(s) listas para generar.",
+            font=FONT_SMALL, text_color=STYLE["texto_secundario"]
+        ).pack(anchor="w", padx=24, pady=(0, 12))
+
+        def elegir(formato):
+            ventana.grab_release()
+            ventana.destroy()
+            self.generar(formato)
+
+        opciones = [
+            (FORMATO_PDF_WORD, "📄  PDF y Word",
+             "Hoja membretada en PDF y en Word (.docx) por cada etiqueta."),
+            (FORMATO_PNG, "🖼️  Solo PNG",
+             "Únicamente la imagen de cada etiqueta (.png, 300 dpi), sin membrete."),
+        ]
+        for formato, titulo, descripcion in opciones:
+            tarjeta = ctk.CTkFrame(
+                ventana, fg_color=STYLE["surface"], corner_radius=12,
+                border_width=1, border_color=STYLE["borde"]
+            )
+            tarjeta.pack(fill="x", padx=24, pady=6)
+            ctk.CTkButton(
+                tarjeta, text=titulo, font=FONT_SUBTITLE, height=44, anchor="w",
+                fg_color=STYLE["primario"], hover_color=STYLE["primario_hover"],
+                text_color=STYLE["texto_oscuro"], corner_radius=10,
+                command=lambda f=formato: elegir(f)
+            ).pack(fill="x", padx=12, pady=(12, 4))
+            ctk.CTkLabel(
+                tarjeta, text=descripcion, font=FONT_TINY, text_color=STYLE["texto_secundario"],
+                anchor="w", justify="left"
+            ).pack(fill="x", padx=14, pady=(0, 10))
+
+        ctk.CTkButton(
+            ventana, text="Cancelar", font=FONT_LABEL, height=36,
+            fg_color=STYLE["surface"], hover_color=STYLE["surface_alt"],
+            text_color=STYLE["texto_oscuro"], border_width=1, border_color=STYLE["borde"],
+            corner_radius=10, command=ventana.destroy
+        ).pack(fill="x", padx=24, pady=(10, 20))
+
+        # Centrada sobre la ventana principal y modal.
+        ventana.update_idletasks()
+        ancho, alto = 420, ventana.winfo_reqheight()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - ancho) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - alto) // 2
+        ventana.geometry(f"{ancho}x{alto}+{x}+{y}")
+        ventana.after(10, ventana.grab_set)
+
+    def generar(self, formato=FORMATO_PDF_WORD):
         if not self.excel_path or not self.resultado_analisis:
             return
 
@@ -851,7 +918,9 @@ class GenerdorEtiquetas:
         self._contador_generadas = 0
         ultimo_pct = {"valor": -1}
 
-        self._agregar_actividad("🖨️", "Generando PDF y Word", "Creando etiquetas… esto puede tardar unos segundos")
+        self._agregar_actividad(
+            "🖨️", f"Generando {self.NOMBRE_FORMATO[formato]}", "Creando etiquetas… esto puede tardar unos segundos"
+        )
 
         def on_log(mensaje):
             if mensaje.startswith("Fila "):
@@ -864,7 +933,8 @@ class GenerdorEtiquetas:
                     self.root.after(0, self._actualizar_progreso, pct)
 
         hilo = threading.Thread(
-            target=self._generar_en_hilo, args=(self.excel_path, carpeta_salida, on_log, set(self._filas_sin_leyendas)),
+            target=self._generar_en_hilo,
+            args=(self.excel_path, carpeta_salida, on_log, set(self._filas_sin_leyendas), formato),
             daemon=True
         )
         hilo.start()
@@ -873,10 +943,11 @@ class GenerdorEtiquetas:
         self.progress.set(pct)
         self.lbl_progreso.configure(text=f"{int(pct * 100)}%")
 
-    def _generar_en_hilo(self, excel_path, carpeta_salida, on_log, filas_sin_leyendas):
+    def _generar_en_hilo(self, excel_path, carpeta_salida, on_log, filas_sin_leyendas, formato):
         try:
             resultado = generar_etiquetas_desde_excel(
-                excel_path, carpeta_salida, log_callback=on_log, filas_sin_leyendas=filas_sin_leyendas
+                excel_path, carpeta_salida, log_callback=on_log, filas_sin_leyendas=filas_sin_leyendas,
+                formato=formato,
             )
             self.root.after(0, self._generacion_completada, resultado)
         except Exception as e:
@@ -892,7 +963,7 @@ class GenerdorEtiquetas:
         self.btn_generar.configure(state="normal")
 
         self._agregar_actividad(
-            "📦", "PDF y Word generados",
+            "📦", f"{self.NOMBRE_FORMATO.get(resultado.get('formato'), 'Archivos')} generados",
             f"{resultado['generadas']} de {resultado['total_filas']} etiquetas generadas"
         )
 

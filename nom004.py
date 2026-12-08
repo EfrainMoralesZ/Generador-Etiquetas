@@ -24,13 +24,19 @@ FIBRAS_NATURALES = [
     "Algodón", "Akund", "Kapok", "Cáñamo", "Muo", "Yute", "Kenaf", "Lino", "Ramio", "Rosella", "Sunn", "Ureña",
     "Abutilón", "Punga", "Adelfa azuloso", "Ortiga", "Bambú", "Ricino", "Abacá", "Alfa", "Áloe", "Fique", "Henequén",
     "Maguey", "Lino de Nueva Zelanda", "Sisal", "Tampico", "Ixtle de palma", "Hoja de piña", "Pita", "Fibra de junco",
-    "Coco", "Asbesto", "Amianto",
+    "Coco", "Asbesto", "Amianto", "Goma",
 ]
 FIBRAS_QUIMICAS = [
     "Cupro", "Lyocell", "Modal", "Viscosa", "Rayón", "Acetato", "Triacetato", "Alginato", "Acrílico", "Aramida",
     "Clorofibra", "Elastano", "Elastodieno", "Fluorofibra", "Modacrílica", "Poliamida", "Nylon", "Poliéster",
     "Polietileno", "Poliimida", "Polipropileno", "Vidrio", "Vinilo", "Carbón", "Metal", "Elastomultiéster",
     "Elasterell-p", "Polilactida", "PLA", "Elastolefin", "Lastol", "Spandex", "Lycra",
+    "ABS", "PVC", "Poliuretano", "Resina", "Hierro",
+]
+# Fibras con calificativo (recicladas, orgánicas) y "otras fibras".
+FIBRAS_COMPUESTAS = [
+    "Poliéster reciclado", "Poliéster reciclado (PET)", "Nylon reciclado", "Poliamida reciclada",
+    "Algodón orgánico", "Otras fibras",
 ]
 
 COLUMNAS_INSUMO = ["INSUMOS", "INSUMO PRINCIPAL", "INSUMO PRICIPAL", "INSUMOS/INGREDIENTES"]
@@ -71,7 +77,8 @@ def cargar_catalogo(ruta: str = CATALOGO_FIBRAS_PATH) -> list[str]:
     if not os.path.exists(ruta):
         os.makedirs(os.path.dirname(ruta) or ".", exist_ok=True)
         with open(ruta, "w", encoding="utf-8") as f:
-            json.dump({"naturales": FIBRAS_NATURALES, "quimicas": FIBRAS_QUIMICAS}, f, ensure_ascii=False, indent=4)
+            json.dump({"naturales": FIBRAS_NATURALES, "quimicas": FIBRAS_QUIMICAS, "compuestas": FIBRAS_COMPUESTAS},
+                      f, ensure_ascii=False, indent=4)
     with open(ruta, "r", encoding="utf-8") as f:
         catalogo = json.load(f)
     return [str(fibra).strip() for lista in catalogo.values() for fibra in lista if str(fibra).strip()]
@@ -96,7 +103,7 @@ class Nom004Validador:
     def __init__(self, fibras: list[str] | None = None, adicionales: list[str] | None = None) -> None:
         # En producción pásale los catálogos editables (cargar_catalogo / cargar_adicionales);
         # sin ellos usa las listas iniciales.
-        self.fibras = fibras if fibras is not None else FIBRAS_NATURALES + FIBRAS_QUIMICAS
+        self.fibras = fibras if fibras is not None else FIBRAS_NATURALES + FIBRAS_QUIMICAS + FIBRAS_COMPUESTAS
         self.adicionales = adicionales if adicionales is not None else ADICIONALES
 
     # ---------- fila completa ----------
@@ -127,6 +134,85 @@ class Nom004Validador:
 
     def revisar_composicion(self, texto: str, que: str) -> list[dict[str, Any]]:
         texto = re.sub(r"^(insumos?|forro)\s*:?\s*", "", texto.strip(), flags=re.I).strip()
+        piezas = self._separar_conjunto(texto)
+        if len(piezas) <= 1:
+            return self._revisar_fibras(piezas[0][1] if piezas else texto, que)
+
+        # Conjunto ("Gorro: 95% algodón 5% poliamida Banda: 95% algodón 5% elastano"):
+        # cada pieza se revisa por separado y cada una debe sumar 100%. La primera
+        # pieza puede venir sin nombre ("100% seda Ribete: 85% poliéster, 15% algodón"):
+        # es la pieza principal.
+        reglas: list[dict[str, Any]] = []
+        for nombre, contenido in piezas:
+            nombre = nombre or "pieza principal"
+            que_pieza = f"{que} de {nombre}"
+            if not contenido:
+                reglas.append({"regla": f"Conjunto ({nombre})", "ok": False,
+                               "mensaje": f"El {que_pieza} no trae composición."})
+                continue
+            reglas += [{**r, "regla": f"{r['regla']} ({nombre})"} for r in self._revisar_fibras(contenido, que_pieza)]
+        return reglas
+
+    def _separar_conjunto(self, texto: str) -> list[tuple[str, str]]:
+        """Divide "Pieza: composición Pieza: composición" en [(pieza, composición)].
+        Sin ":" devuelve [("", texto)]."""
+        segmentos = texto.split(":")
+        if len(segmentos) == 1:
+            return [("", texto)]
+        piezas: list[tuple[str, str]] = []
+        contenido, nombre = self._separar_nombre(segmentos[0])
+        if contenido:
+            piezas.append(("", contenido))
+        for i, segmento in enumerate(segmentos[1:], start=1):
+            if i == len(segmentos) - 1:
+                contenido, siguiente = segmento, ""
+            else:
+                contenido, siguiente = self._separar_nombre(segmento)
+            piezas.append((nombre, contenido.strip(" ,;\n-/|").strip()))
+            nombre = siguiente
+        return piezas
+
+    def _separar_nombre(self, segmento: str) -> tuple[str, str]:
+        """Separa la composición del nombre de la siguiente pieza, que va al final del
+        segmento (justo antes de ":"). Regresa (composición, nombre)."""
+        segmento = segmento.strip()
+        ultimo = None
+        for ultimo in re.finditer(r"\d+(?:[.,]\d+)?\s*%", segmento):
+            pass
+        if ultimo is None:  # sin porcentajes: todo es el nombre
+            return "", segmento.strip(" ,;\n-/|").strip()
+        cola_inicio = ultimo.end()
+        cola = segmento[cola_inicio:]
+        # 1) Separador explícito después del último porcentaje: "... 5% poliamida, Banda"
+        sep = None
+        for sep in re.finditer(r"[,;\n/|]|\s-\s", cola):
+            pass
+        if sep is not None:
+            return segmento[:cola_inicio + sep.start()].strip(), cola[sep.end():].strip()
+        # 2) "... 5% poliamida Banda": la fibra (del catálogo) va pegada al porcentaje.
+        cola_norm = normalizar(cola.lstrip())
+        espacios = len(cola) - len(cola.lstrip())
+        mejor = 0
+        for fibra in self.fibras:
+            f = normalizar(fibra)
+            if f and cola_norm.startswith(f) and (len(cola_norm) == len(f) or cola_norm[len(f)].isspace()):
+                mejor = max(mejor, len(f))
+        if mejor:
+            corte = cola_inicio + espacios + mejor
+            return segmento[:corte].strip(), segmento[corte:].strip()
+        palabras = cola.split()
+        if not palabras:
+            return segmento, ""
+        # 3) "poliamida 5% Banda" (formato "fibra NN%"): todo lo que sigue al % es el nombre.
+        if not re.match(r"\d", segmento):
+            return segmento[:cola_inicio].strip(), cola.strip()
+        # 4) "5% fibra-fuera-de-catálogo Banda": la primera palabra es la fibra, el resto el nombre.
+        if len(palabras) == 1:
+            return segmento, ""
+        nombre = " ".join(palabras[1:])
+        return segmento[: segmento.rfind(palabras[1], cola_inicio)].strip(), nombre
+
+    def _revisar_fibras(self, texto: str, que: str) -> list[dict[str, Any]]:
         partes = [p.strip() for p in re.split(r"[,;\n]+", texto) if p.strip()]
         # Si no traen separadores ("40% poliéster 60% algodón" o "poliéster 40% algodón 60%"),
         # se separan por cada porcentaje.

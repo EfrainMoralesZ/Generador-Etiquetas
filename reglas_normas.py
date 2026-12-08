@@ -40,6 +40,13 @@ CATALOGOS = {
             "ruta": nom004.CATALOGO_FIBRAS_PATH, "clave": "quimicas", "inicial": nom004.FIBRAS_QUIMICAS,
         },
         {
+            "id": "fibras_compuestas",
+            "titulo": "Fibras compuestas",
+            "descripcion": "Fibras con calificativo (ej. \"Poliéster reciclado\", \"Algodón orgánico\") y "
+                           "\"Otras fibras\". Se comparan sin importar mayúsculas, pero los acentos deben coincidir.",
+            "ruta": nom004.CATALOGO_FIBRAS_PATH, "clave": "compuestas", "inicial": nom004.FIBRAS_COMPUESTAS,
+        },
+        {
             "id": "cuidado_adicionales",
             "titulo": "Frases adicionales de cuidado",
             "descripcion": "Frases que pueden ir en cualquier parte de las instrucciones de cuidado sin "
@@ -90,6 +97,9 @@ VALIDACIONES = {
          "Cada fibra del insumo y del forro debe estar en el catálogo de fibras naturales o químicas y "
          "escribirse igual (con acentos)."),
         ("Suma 100%", "Los porcentajes del insumo y los del forro deben sumar 100% cada uno."),
+        ("Conjuntos",
+         "Si el insumo o el forro trae varias piezas (ej. \"Gorro: 95% algodón 5% poliamida Banda: 95% "
+         "algodón 5% elastano\"), cada pieza se revisa por separado y cada una debe sumar 100%."),
         ("Orden de predominancia", "Las fibras van de mayor a menor porcentaje."),
         ("Instrucciones de cuidado completas",
          "Si la celda de cuidado trae texto, debe incluir tipo de lavado, temperatura (cuando el lavado "

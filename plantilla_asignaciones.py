@@ -17,7 +17,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 from docx.shared import Emu, Pt
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
@@ -277,6 +277,55 @@ def guardar_plantilla_pdf(plantilla, ruta_salida, membrete_path=MEMBRETE_PATH):
 
     c.showPage()
     c.save()
+    return ruta_salida
+
+
+# ---------------------------------------------------------------- PNG ---- #
+
+DPI_PNG = 300
+MARGEN_PNG = 12  # px de blanco alrededor del recuadro
+
+
+@lru_cache(maxsize=None)
+def _fuente_png(clave, tamano_px):
+    """Misma fuente que el PDF, cargada en Pillow al tamaño indicado (px)."""
+    _, _, rutas, _ = FUENTES[clave]
+    for ruta in rutas:
+        try:
+            return ImageFont.truetype(ruta, tamano_px)
+        except Exception:
+            continue
+    return ImageFont.load_default(tamano_px)
+
+
+def guardar_plantilla_png(plantilla, ruta_salida, dpi=DPI_PNG):
+    """Solo la etiqueta (el recuadro con sus campos), sin membrete ni encabezado
+    de la hoja, como imagen PNG a `dpi`. Usa el mismo acomodo que el PDF."""
+    escala = dpi / 72
+    etiqueta = plantilla["etiqueta"]
+    ancho = round(etiqueta["ancho"] * escala)
+    alto = round(etiqueta["alto"] * escala)
+
+    imagen = Image.new("RGB", (ancho + 2 * MARGEN_PNG, alto + 2 * MARGEN_PNG), "white")
+    dibujo = ImageDraw.Draw(imagen)
+    grosor = max(1, round(GROSOR_BORDE * escala))
+    dibujo.rectangle(
+        (MARGEN_PNG, MARGEN_PNG, MARGEN_PNG + ancho - 1, MARGEN_PNG + alto - 1),
+        outline="black", width=grosor,
+    )
+
+    centro_x = MARGEN_PNG + ancho / 2
+    for campo in etiqueta["campos"]:
+        tamano = campo["tamano"]
+        interlineado = campo["interlineado"]
+        fuente = _fuente_png(campo["fuente"], round(tamano * escala))
+        ascenso = pdfmetrics.getAscent(_fuente_pdf(campo["fuente"]), tamano)
+        for i, linea in enumerate(campo["lineas"]):
+            y_superior = campo["y"] + i * interlineado
+            base = y_superior + (interlineado - tamano * FACTOR_INTERLINEADO) / 2 + ascenso
+            dibujo.text((centro_x, MARGEN_PNG + base * escala), linea, font=fuente, fill="black", anchor="ms")
+
+    imagen.save(ruta_salida, format="PNG", dpi=(dpi, dpi))
     return ruta_salida
 
 

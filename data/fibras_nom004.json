@@ -102,6 +102,15 @@
         "Elastolefin",
         "Lastol",
         "Spandex",
-        "Lycra"
+        "Lycra",
+        "Poliuretano"
+    ],
+    "compuestas": [
+        "Poliéster reciclado",
+        "Poliéster reciclado (PET)",
+        "Nylon reciclado",
+        "Poliamida reciclada",
+        "Algodón orgánico",
+        "Otras fibras"
     ]
 }
