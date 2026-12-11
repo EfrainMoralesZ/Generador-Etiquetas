@@ -103,7 +103,8 @@ VALIDACIONES = {
         ("Orden de predominancia", "Las fibras van de mayor a menor porcentaje."),
         ("Instrucciones de cuidado completas",
          "Si la celda de cuidado trae texto, debe incluir tipo de lavado, temperatura (cuando el lavado "
-         "es a mano o a máquina), blanqueo, secado y planchado, en cualquier orden. Si viene vacía, la "
+         "es a mano o a máquina), blanqueo, secado y planchado, en cualquier orden. Si indica lavado en "
+         "seco, basta con eso y no se exigen las demás instrucciones. Si viene vacía, la "
          "etiqueta se imprime sin cuidado. Con la casilla \"Bases de ULTA\" marcada el cuidado no se "
          "revisa y se imprime tal como viene declarado."),
         ("Celdas que no se revisan", f"Insumo, forro o cuidado vacíos o con {_NO_REVISADAS}."),

@@ -47,7 +47,7 @@ NO_APLICA = {"", "NO APLICA", "SI APLICA", "N/A", "NA", "NAN", "NONE", "VER ETIQ
 
 # Orden de generate_care_instructions_text(); patrones sobre texto en minúsculas y sin acentos.
 PARTES_CUIDADO: dict[str, tuple[str, str]] = {
-    "lavado": ("tipo de lavado", r"lava(do|r)\s+(a\s+mano|a\s+maquina|en\s+seco|profesional)|lavado\s+profesional"),
+    "lavado": ("tipo de lavado", r"lava(do|r)\s+(a\s+mano|a\s+maquina|en\s+seco|profesional)|lavado\s+profesional|limpieza\s+en\s+seco"),
     "temperatura": ("temperatura de lavado", r"temperatura|agua\s+(fria|tibia|caliente)|\bg?ua\s+(fria|tibia|caliente)|\b(fria|tibia|caliente)\b|\d+\s*°?\s*c\b"),
     "ciclo": ("ciclo", r"\bciclo\b"),
     "uso_de": ("uso de jabón o detergente", r"\b(jabon|detergente)\b"),
@@ -59,6 +59,8 @@ PARTES_CUIDADO: dict[str, tuple[str, str]] = {
     "secado_ubicacion": ("ubicación del secado (sol o sombra)", r"al\s+sol\b|a\s+la\s+sombra"),
     "planchar": ("planchado", r"planch"),
 }
+# El lavado en seco basta por sí solo como instrucción de cuidado.
+LAVADO_EN_SECO = r"(lava(do|r)|limpieza)\s+en\s+seco"
 PARTES_SECADO = ["secado_maquina", "secado_exprimido", "secado_centrifugado", "secado_colgado", "secado_ubicacion"]
 
 ADICIONALES = [
@@ -311,6 +313,12 @@ class Nom004Validador:
             m = re.search(patron, normalizado)
             if m:
                 posiciones[clave] = m.start()
+
+        # Lavado en seco: no requiere las demás instrucciones (temperatura,
+        # blanqueo, secado ni planchado); basta con declararlo.
+        if re.search(LAVADO_EN_SECO, normalizado):
+            return [{"regla": "Instrucciones completas", "ok": True,
+                     "mensaje": "Cuidado: lavado en seco (no requiere las demás instrucciones)."}]
 
         nombre = lambda clave: PARTES_CUIDADO[clave][0]
         faltan: list[str] = []
