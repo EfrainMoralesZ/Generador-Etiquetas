@@ -107,7 +107,8 @@ VALIDACIONES = {
          "seco, basta con eso y no se exigen las demás instrucciones. Si viene vacía, la "
          "etiqueta se imprime sin cuidado. Con la casilla \"Bases de ULTA\" marcada el cuidado no se "
          "revisa y se imprime tal como viene declarado."),
-        ("Celdas que no se revisan", f"Insumo, forro o cuidado vacíos o con {_NO_REVISADAS}."),
+        ("Celdas que no se revisan", f"Insumo, forro o cuidado vacíos o con {_NO_REVISADAS}. "
+         "Tampoco si traen una leyenda sin porcentajes como SIN FORRO, SIN RELLENO o NO LLEVA FORRO."),
     ],
     nom141.NUMERO_NORMA: [
         ("Leyendas precautorias",
@@ -132,7 +133,7 @@ VALIDACIONES = {
 # las normas (por nombre de campo).
 _FORMATO_GENERAL = [
     (("PAIS ORIGEN", "PAIS DE ORIGEN", "PAIS"), "Se antepone \"HECHO EN\" y va en mayúsculas."),
-    (("FORRO",), "Se antepone \"FORRO\"."),
+    (("FORRO",), "Se antepone \"FORRO\" (leyendas como \"SIN FORRO\" o \"NO LLEVA FORRO\" se imprimen solas)."),
     (("TALLA",), "Se antepone \"TALLA\"."),
     (("INSUMOS/INGREDIENTES", "INGREDIENTES"), "Se antepone \"Ingredientes:\" si la celda no lo trae ya."),
     (("CONTENIDO",), "Se imprime solo el valor, en negrita y más grande."),

@@ -7,7 +7,7 @@ import pandas as pd
 
 from nom004 import (
     NUMERO_NORMA as NUMERO_NOM004, Nom004Validador, cargar_adicionales as cargar_adicionales_cuidado,
-    cargar_catalogo as cargar_catalogo_fibras,
+    cargar_catalogo as cargar_catalogo_fibras, leyenda_sin_composicion,
 )
 from nom050 import NUMERO_NORMA as NUMERO_NOM050, formatear_contenido
 import nom141
@@ -24,6 +24,9 @@ DEFAULT_CONFIG_PATH = os.path.join("data", "config_etiquetas.json")
 DEFAULT_JSON_DIR = os.path.join("data", "etiquetas")
 
 COLUMNA_NORMA = "CODIGO FORMATO"
+# Valor de CODIGO FORMATO para productos que no llevan etiqueta: la fila se
+# omite del lote sin contarse como error.
+SIN_NORMA = "SIN NORMA"
 
 # Columnas opcionales del Excel para el encabezado de la hoja (plantilla de
 # asignaciones). Se aceptan varios nombres porque cada cliente los escribe
@@ -70,6 +73,10 @@ def extraer_numero_norma(valor):
         return None
     return int(match.group())
 
+def es_sin_norma(codigo_formato):
+    """Si el CODIGO FORMATO indica que el producto no lleva etiqueta."""
+    return " ".join(str(codigo_formato or "").split()).upper() == SIN_NORMA
+
 def buscar_valor_columna(fila, campo):
     """Busca un valor en la fila tolerando variaciones de mayúsculas/espacios."""
     if campo in fila:
@@ -108,6 +115,10 @@ def formatear_valor(campo, valor):
         return f"HECHO EN {texto.upper()}"
     # ANTEPONER FORRO ANTES DEL TEXTO DE FORRO
     if campo_norm == "FORRO":
+        # "SIN FORRO", "NO LLEVA FORRO"... se imprimen solas, sin repetir FORRO
+        leyenda = leyenda_sin_composicion(texto).upper()
+        if leyenda.startswith("SIN") or "FORRO" in leyenda:
+            return leyenda
         return f"FORRO {texto}"
     # # ANTEPONER TALLA ANTES DEL TEXTO DE TALLA
     # if campo_norm == "TALLA":
@@ -218,10 +229,15 @@ def _analizar_fila(fila, idx, mapa_numero_a_norma, config):
         "campos_texto": [],
         "orientacion": "vertical",
         "error": None,
+        "omitida": False,
     }
 
     if not codigo_formato or not str(codigo_formato).strip():
         item["error"] = f"Falta la columna '{COLUMNA_NORMA}'"
+        return item
+
+    if es_sin_norma(codigo_formato):
+        item["omitida"] = True
         return item
 
     numero = extraer_numero_norma(codigo_formato)
@@ -321,13 +337,15 @@ def previsualizar_etiquetas_desde_excel(excel_path, config_path=DEFAULT_CONFIG_P
             "campos": [c for c, _ in item["campos_texto"]],
             "campos_texto": item["campos_texto"],
             "error": item["error"],
+            "omitida": item["omitida"],
             "revision": revision,
             "observaciones": observaciones,
         })
 
     return {
         "total_filas": len(registros),
-        "listas": sum(1 for d in detalle if not d["error"] and not d["observaciones"]),
+        "listas": sum(1 for d in detalle if not (d["error"] or d["omitida"] or d["observaciones"])),
+        "omitidas": sum(1 for d in detalle if d["omitida"]),
         "detalle": detalle,
         "json_path": json_path,
         "filas_sin_codigo_formato": _filas_sin_codigo_formato(registros),
@@ -412,6 +430,7 @@ def generar_etiquetas_desde_excel(
     archivos_generados = []
     archivos_word = []
     errores = []
+    omitidas = 0
     detalle = []
     nombres_usados = {}
 
@@ -426,10 +445,16 @@ def generar_etiquetas_desde_excel(
             "norma": item["norma"],
             "campos": [c for c, _ in item["campos_texto"]],
             "error": item["error"],
+            "omitida": item["omitida"],
             "pdf_path": None,
             "docx_path": None,
             "png_path": None,
         }
+
+        if item["omitida"]:
+            omitidas += 1
+            detalle.append(registro)
+            continue
 
         if item["error"]:
             errores.append(f"Fila {idx}: {item['error']}")
@@ -492,6 +517,7 @@ def generar_etiquetas_desde_excel(
         "total_filas": len(registros),
         "generadas": len(archivos_generados),
         "errores": errores,
+        "omitidas": omitidas,
         "json_path": json_path,
         "output_dir": output_dir,
         "archivos": archivos_generados,

@@ -223,6 +223,8 @@ Esto se aplica en dos capas independientes (`_filas_sin_codigo_formato`):
 1. En la UI, al analizar el archivo (`app._analisis_completado`): deshabilita el botón y muestra un error con los números de fila exactos.
 2. Dentro de `generar_etiquetas_desde_excel` misma, como `ValueError` — así que aunque algo llamara a esa función sin pasar por la UI, sigue sin poder generar un lote incompleto.
 
+Si la celda dice `SIN NORMA`, el producto no lleva etiqueta: la fila se omite sin contarse como error (`omitidas` en el resultado) y el resto del lote se genera.
+
 Los **demás** tipos de error de fila (código que no coincide con ninguna norma configurada, o fila sin datos para los campos de su norma) sí se comportan distinto: esa fila puntual se omite y se reporta en `errores`, pero el resto del lote se genera con normalidad.
 
 ### 7.2 Formateo especial de campos
@@ -233,7 +235,7 @@ Los **demás** tipos de error de fila (código que no coincide con ninguna norma
 |---|---|---|
 | `PAIS ORIGEN` / `PAIS DE ORIGEN` / `PAIS` | `"HECHO EN {valor}"` (mayúsculas) | `MEXICO` → `HECHO EN MEXICO` |
 | `TALLA` | `"TALLA {valor}"` | `M` → `TALLA M` |
-| `FORRO` | `"FORRO {valor}"` (mayúsculas) | `ALGODON` → `FORRO ALGODON` |
+| `FORRO` | `"FORRO {valor}"` (mayúsculas) | `ALGODON` → `FORRO ALGODON`; `SIN FORRO` → `SIN FORRO` (las leyendas "SIN…", "NO LLEVA…", "NO TIENE…" se imprimen solas y no se valida su composición) |
 | `CONTENIDO` | Sin prefijo: se imprime solo el valor, en negrita y más grande | `50 ml` → `50 ml` |
 | `CONTENIDO` (solo NOM-050) | `nom050.formatear_contenido`: `"CONTENIDO NETO {valor}"` si trae una unidad del catálogo `unidades_nom050.json` (ml, l, lt, litros, g, gr, gramos, kg, kilos, k...); si no, `"CONTENIDO {valor}"`. Si la celda ya trae la leyenda se reemplaza por la correcta | `500ml` → `CONTENIDO NETO 500ml`; `12 pzas` → `CONTENIDO 12 pzas` |
 

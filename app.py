@@ -536,6 +536,7 @@ class GenerdorEtiquetas:
         if hasattr(self, "lbl_info_archivo"):
             self.lbl_info_archivo.configure(
                 text=f"{resultado['listas']} de {resultado['total_filas']} filas listas"
+                     + self._texto_omitidas(resultado)
             )
 
         filas_sin_codigo = resultado.get("filas_sin_codigo_formato") or []
@@ -562,6 +563,7 @@ class GenerdorEtiquetas:
             self._agregar_actividad(
                 "✅", "Datos analizados",
                 f"{resultado['listas']} de {resultado['total_filas']} filas listas para generar etiqueta"
+                + self._texto_omitidas(resultado)
             )
         else:
             self.btn_generar.configure(state="disabled")
@@ -609,7 +611,15 @@ class GenerdorEtiquetas:
     MAX_OBSERVACIONES_ACTIVIDAD = 20
 
     @staticmethod
+    def _texto_omitidas(resultado):
+        """Aclaración de las filas SIN NORMA, que no llevan etiqueta."""
+        omitidas = resultado.get("omitidas")
+        return f" · {omitidas} sin norma (no se generan)" if omitidas else ""
+
+    @staticmethod
     def _estado_fila(item):
+        if item.get("omitida"):
+            return "omitida"
         if item.get("error"):
             return "error"
         if item.get("observaciones"):
@@ -649,7 +659,7 @@ class GenerdorEtiquetas:
         ctk.CTkLabel(
             encabezado,
             text=f"{len(detalle)} filas · {estados.count('ok')} cumplen · {n_obs} con observaciones"
-                 f" · {n_err} con error",
+                 f" · {n_err} con error" + self._texto_omitidas(resultado),
             font=FONT_SMALL, text_color=STYLE["texto_secundario"]
         ).pack(anchor="w", pady=(2, 0))
 
@@ -756,6 +766,7 @@ class GenerdorEtiquetas:
             "ok": ("✓ Cumple", "ok"),
             "observaciones": ("! Con observaciones", "mal"),
             "error": ("✕ Error", "mal"),
+            "omitida": ("— No se genera etiqueta", "sec"),
         }
 
         def renderizar(reiniciar_pagina=True):
@@ -766,7 +777,7 @@ class GenerdorEtiquetas:
             for d, estado, buscable, norma in zip(detalle, estados, buscables, normas_fila):
                 if norma_actual != TODAS_NORMAS and norma != norma_actual:
                     continue
-                if filtro_actual == "Con observaciones" and estado == "ok":
+                if filtro_actual == "Con observaciones" and estado in ("ok", "omitida"):
                     continue
                 if filtro_actual == "Cumplen" and estado != "ok":
                     continue
@@ -956,7 +967,7 @@ class GenerdorEtiquetas:
         self.lbl_progreso.configure(text="0%")
         self._limpiar_frame(self.banner_resultado)
 
-        total = self.resultado_analisis["total_filas"] or 1
+        total = (self.resultado_analisis["total_filas"] - self.resultado_analisis.get("omitidas", 0)) or 1
         self._contador_generadas = 0
         ultimo_pct = {"valor": -1}
 
@@ -1009,6 +1020,7 @@ class GenerdorEtiquetas:
         self._agregar_actividad(
             "📦", f"{self.NOMBRE_FORMATO.get(resultado.get('formato'), 'Archivos')} generados",
             f"{resultado['generadas']} de {resultado['total_filas']} etiquetas generadas"
+            + self._texto_omitidas(resultado)
         )
 
         if resultado["errores"]:

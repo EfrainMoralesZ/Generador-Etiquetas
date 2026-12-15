@@ -45,6 +45,21 @@ COLUMNAS_CUIDADO = ["CUIDADO", "INSTRUCCIONES DE CUIDADO"]
 
 NO_APLICA = {"", "NO APLICA", "SI APLICA", "N/A", "NA", "NAN", "NONE", "VER ETIQUETA"}
 
+# Leyendas que declaran que no hay composición: "SIN FORRO", "FORRO: SIN FORRO",
+# "SIN RELLENO", "NO LLEVA FORRO", "NO TIENE"... Si la celda trae algún número
+# no es una leyenda y se revisa como composición.
+_LEYENDA_SIN_COMPOSICION = re.compile(
+    r"(?:(?:insumos?|forro)\s*:?\s*)?((?:sin|no\s+(?:lleva|tiene|contiene|incluye|cuenta\s+con|aplica))\b[^\d%]*)", re.I
+)
+
+
+def leyenda_sin_composicion(valor: Any) -> str:
+    """La leyenda (sin el prefijo "FORRO:" / "INSUMO:") si la celda declara que
+    no hay composición; "" si no es una de esas leyendas."""
+    match = _LEYENDA_SIN_COMPOSICION.fullmatch(str(valor or "").strip())
+    return match.group(1).strip(" .") if match else ""
+
+
 # Orden de generate_care_instructions_text(); patrones sobre texto en minúsculas y sin acentos.
 PARTES_CUIDADO: dict[str, tuple[str, str]] = {
     "lavado": ("tipo de lavado", r"lava(do|r)\s+(a\s+mano|a\s+maquina|en\s+seco|profesional)|lavado\s+profesional|limpieza\s+en\s+seco"),
@@ -118,6 +133,8 @@ class Nom004Validador:
 
         for columnas, que in ((COLUMNAS_INSUMO, "insumo"), (COLUMNAS_FORRO, "forro")):
             columna, valor = self._celda(fila, columnas)
+            if leyenda_sin_composicion(valor):
+                continue  # "SIN FORRO" y similares: no hay porcentajes que exigir
             if columna is not None and not self._no_aplica(valor):
                 revision += [{"columna": columna, **r} for r in self.revisar_composicion(valor, que)]
 
