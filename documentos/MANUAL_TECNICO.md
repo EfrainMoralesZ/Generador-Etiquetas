@@ -137,7 +137,8 @@ Sin dependencia de Tkinter; se podría usar desde una CLI (de hecho tiene un `ma
 | `_analizar_fila(fila, idx, mapa, config)` | Determina norma + campos + error de una fila. Punto único de verdad compartido por previsualización y generación |
 | `_filas_sin_codigo_formato(registros)` | Lista de números de fila (1-based) sin valor en `CODIGO FORMATO` |
 | `previsualizar_etiquetas_desde_excel(excel_path, ...)` | Analiza sin generar PDFs; devuelve resumen + `filas_sin_codigo_formato` para la UI |
-| `_titulo_hoja(fila, ean)` | Título de la hoja: asignación (o EAN) + descripción + contenido, ej. `TJX028 CREMA FACIAL 50 ml` |
+| `_titulo_hoja(fila, ean)` | Título de la hoja: solo la asignación (o el EAN si no hay), ej. `TJX 123456` |
+| `_nombre_con_asignacion(fila)` | Nombre del archivo si hay asignación: asignación + descripción + contenido, ej. `TJX028 CREMA FACIAL 50 ml` |
 | `_ruta_salida_unica(output_dir, nombre_base, nombres_usados)` | Devuelve la ruta base (sin extensión); `nombres_usados` evita que dos etiquetas con el mismo nombre se sobreescriban (les agrega sufijo `_2`, `_3`, …) |
 | `generar_etiquetas_desde_excel(excel_path, output_dir, ...)` | Orquesta todo: valida, genera un PDF y un Word por fila válida, devuelve el `detalle` completo del lote |
 
@@ -145,7 +146,7 @@ Sin dependencia de Tkinter; se podría usar desde una CLI (de hecho tiene un `ma
 
 Replica `TJX028 CREMA FACIAL 50 ml.docx`: cada etiqueta sale en una **hoja carta** con `img/Membrete.png` de fondo y, de arriba abajo:
 
-1. **Título** (Calibri negrita 11): `ASIGN DESCRIPCION CONTENIDO`. Si el Excel no trae columna de asignación se usa el EAN.
+1. **Título** (Calibri negrita 11): únicamente la asignación, ej. `TJX 123456`. Si el Excel no trae columna de asignación se usa el EAN.
 2. **Subtítulo** fijo (Tw Cen MT 14): constante `SUBTITULO`.
 3. **Tipo** (Tw Cen MT 14): `Tipo: Costura` / `Tipo: Adherible`, de la columna `TIPO DE ETIQUETA` (o `TIPO`); si la fila no trae valor, se omite el renglón.
 4. **Recuadro de la etiqueta** centrado, de 7 × 9 cm como mínimo (en horizontal se intercambian las medidas). Los campos van en Arial, centrados y **en el orden configurado en la norma**: `DESCRIPCION`/`DENOMINACION`/`EAN`/`MARCA` en negrita 11, `CONTENIDO` en negrita 14 y el resto en 10. Si el texto no cabe en la hoja, la letra se reduce hasta un 60 %.
@@ -161,7 +162,7 @@ Replica `TJX028 CREMA FACIAL 50 ml.docx`: cada etiqueta sale en una **hoja carta
 
 El membrete original viene en CMYK y pesa ~1 MB; `_membrete_rgb` lo convierte una sola vez en memoria a RGB a 200 dpi (python-docx no acepta ese JPEG tal cual) y se reutiliza en todas las hojas. Si no se encuentra `img/Membrete.png`, la generación se detiene con un mensaje antes de procesar filas.
 
-Si la fila trae asignación, los archivos se llaman como el título (`TJX028 CREMA FACIAL 50 ml.pdf`); si no, como antes (`<EAN>_<norma>`).
+Si la fila trae asignación, los archivos se llaman asignación + descripción + contenido (`TJX028 CREMA FACIAL 50 ml.pdf`); si no, como antes (`<EAN>_<norma>`).
 
 ### 6.2 `app.py` — interfaz gráfica
 
@@ -243,7 +244,7 @@ Los **demás** tipos de error de fila (código que no coincide con ninguna norma
 
 ### 7.3 Nomenclatura y de-duplicación de archivos PDF / Word
 
-Si la fila trae asignación (`ASIGN`), cada etiqueta se guarda con el título de la hoja, ej. `TJX028 CREMA FACIAL 50 ml.pdf`; si no, como `<EAN>_<NORMA>.pdf` y `<EAN>_<NORMA>.docx` (o `FILA<n>_<NORMA>` si la fila tampoco trae EAN). Si dos filas del mismo lote producen el mismo nombre, `_ruta_salida_unica` les agrega un sufijo incremental (`_2`, `_3`, …) usando el diccionario compartido `nombres_usados`, para que nunca se sobreescriban entre sí dentro de una misma corrida.
+Si la fila trae asignación (`ASIGN`), cada etiqueta se guarda como asignación + descripción + contenido, ej. `TJX028 CREMA FACIAL 50 ml.pdf`; si no, como `<EAN>_<NORMA>.pdf` y `<EAN>_<NORMA>.docx` (o `FILA<n>_<NORMA>` si la fila tampoco trae EAN). Si dos filas del mismo lote producen el mismo nombre, `_ruta_salida_unica` les agrega un sufijo incremental (`_2`, `_3`, …) usando el diccionario compartido `nombres_usados`, para que nunca se sobreescriban entre sí dentro de una misma corrida.
 
 ### 7.4 Validación de nombres de norma (pantalla Configuración)
 

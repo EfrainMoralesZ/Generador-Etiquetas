@@ -74,8 +74,9 @@ PARTES_CUIDADO: dict[str, tuple[str, str]] = {
     "secado_ubicacion": ("ubicación del secado (sol o sombra)", r"al\s+sol\b|a\s+la\s+sombra"),
     "planchar": ("planchado", r"planch"),
 }
-# El lavado en seco basta por sí solo como instrucción de cuidado.
-LAVADO_EN_SECO = r"(lava(do|r)|limpieza)\s+en\s+seco"
+# El lavado en seco ("lavado en seco profesional", "lavado profesional en seco"...)
+# basta por sí solo como instrucción de cuidado; "no lavar en seco" no cuenta.
+LAVADO_EN_SECO = r"(?<!\bno )\b(lava(do|r)|limpieza)\s+(profesional\s+)?en\s+seco\b"
 PARTES_SECADO = ["secado_maquina", "secado_exprimido", "secado_centrifugado", "secado_colgado", "secado_ubicacion"]
 
 ADICIONALES = [
@@ -319,6 +320,15 @@ class Nom004Validador:
             return [{"regla": "Instrucciones completas", "ok": False, "mensaje": "Faltan las instrucciones de cuidado."}]
 
         normalizado = normalizar(texto)
+
+        # Lavado en seco: no requiere las demás instrucciones (temperatura,
+        # blanqueo, secado ni planchado); basta con declararlo.
+        # Se revisa antes de quitar las frases adicionales, porque el catálogo puede
+        # incluir "Lavado en seco profesional" y se borraría del texto.
+        if re.search(LAVADO_EN_SECO, normalizado):
+            return [{"regla": "Instrucciones completas", "ok": True,
+                     "mensaje": "Cuidado: lavado en seco (no requiere las demás instrucciones)."}]
+
         for adicional in self.adicionales:
             frase = normalizar(adicional)
             if not frase:
@@ -330,12 +340,6 @@ class Nom004Validador:
             m = re.search(patron, normalizado)
             if m:
                 posiciones[clave] = m.start()
-
-        # Lavado en seco: no requiere las demás instrucciones (temperatura,
-        # blanqueo, secado ni planchado); basta con declararlo.
-        if re.search(LAVADO_EN_SECO, normalizado):
-            return [{"regla": "Instrucciones completas", "ok": True,
-                     "mensaje": "Cuidado: lavado en seco (no requiere las demás instrucciones)."}]
 
         nombre = lambda clave: PARTES_CUIDADO[clave][0]
         faltan: list[str] = []

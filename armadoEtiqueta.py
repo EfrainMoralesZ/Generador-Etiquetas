@@ -177,10 +177,15 @@ def _altura_contenido(fila):
     return _primer_valor(fila, (columna_altura,)), len(columnas) > 1
 
 def _titulo_hoja(fila, ean):
-    """Título de la hoja, ej. 'TJX028 CREMA FACIAL 50 ml': asignación (o el
-    EAN si el Excel no trae asignación), descripción y contenido."""
+    """Título de la hoja: únicamente la asignación, ej. 'TJX 123456' (o el EAN
+    si el Excel no trae asignación)."""
+    return _primer_valor(fila, COLUMNAS_ASIGNACION) or ean
+
+def _nombre_con_asignacion(fila):
+    """Nombre del archivo cuando la fila trae asignación, ej. 'TJX028 CREMA
+    FACIAL 50 ml': asignación, descripción y contenido."""
     partes = [
-        _primer_valor(fila, COLUMNAS_ASIGNACION) or ean,
+        _primer_valor(fila, COLUMNAS_ASIGNACION),
         _primer_valor(fila, COLUMNAS_DESCRIPCION),
         _primer_valor(fila, ("CONTENIDO",)),
     ]
@@ -263,6 +268,7 @@ def _analizar_fila(fila, idx, mapa_numero_a_norma, config):
     item["orientacion"] = config[norma].get("orientacion", "vertical")
     item["asignacion"] = _primer_valor(fila, COLUMNAS_ASIGNACION)
     item["titulo"] = _titulo_hoja(fila, item["ean"])
+    item["nombre_archivo"] = _nombre_con_asignacion(fila)
     item["tipo"] = _primer_valor(fila, COLUMNAS_TIPO).capitalize()
     item["altura_contenido"] = altura_contenido
     if not campos_texto:
@@ -473,10 +479,10 @@ def generar_etiquetas_desde_excel(
             detalle.append(registro)
             continue
 
-        # Con asignación el archivo se llama como el título de la hoja (ej.
-        # "TJX028 CREMA FACIAL 50 ml"); si no, como antes: EAN + norma.
+        # Con asignación el archivo lleva asignación, descripción y contenido (ej.
+        # "TJX028 CREMA FACIAL 50 ml"); si no, EAN + norma.
         if item["asignacion"]:
-            nombre_base = item["titulo"]
+            nombre_base = item["nombre_archivo"]
         else:
             ean = item["ean"] or f"FILA{idx}"
             nombre_base = f"{ean}_{item['norma']}"
